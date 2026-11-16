@@ -2,6 +2,7 @@ package com.quanta.demo0.rag.vector;
 
 import com.quanta.demo0.rag.properties.RagProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -75,9 +76,23 @@ private RagProperties ragProperties;
 private ContentVectorSyncService contentVectorSyncService;
 @Autowired
 private AnswerVectorSyncService answerVectorSyncService;
+@Autowired
+private VectorStore vectorStore;
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
+        if (vectorStore instanceof QdrantVectorStore qdrant) {
+            qdrant.initialize();
+            if (ragProperties.isBootstrapEnabled()) {
+                // 换用空集合进行重建，现有集合一直保留用于回退。
+                qdrant.requireEmptyForBootstrap();
+                contentVectorSyncService.rebuildAll(50);
+                answerVectorSyncService.rebuildAll(50);
+            }
+            log.info("[RAG] Qdrant 集合初始化完成");
+            return;
+        }
+
         log.info("[RAG] ========== 向量存储初始化开始 ==========");
 
         // 第 1 步：尝试从本地 JSON 文件加载向量

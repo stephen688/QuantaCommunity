@@ -8,7 +8,7 @@ import com.quanta.demo0.rag.properties.RagProperties;
 import com.quanta.demo0.rag.model.RagContextDocument;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.SimpleVectorStore;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -23,7 +23,7 @@ import java.util.List;
  * ============================
  * 作用说明
  * ============================
- * 这个类负责把 MySQL 里的帖子数据同步到向量库（SimpleVectorStore）。
+ * 这个类负责把 MySQL 里的帖子数据同步到当前 RAG 向量库。
  * 保证向量库和数据库的数据一致。
  * ============================
  * 同步场景（什么时候调用这个类的方法）
@@ -70,7 +70,7 @@ private ContentRagDocumentConverter contentDocumentConverter;
 @Autowired
 private RagChunkDocumentConverter chunkDocumentConverter;
 @Autowired
-private SimpleVectorStore vectorStore;
+private VectorStore vectorStore;
 @Autowired
 private RagProperties ragProperties;
 @Autowired
@@ -115,7 +115,10 @@ private StringRedisTemplate stringRedisTemplate;
             // 第 1 步：从 MySQL 查询帖子
             ContentSnapshotVO content = contentCounterService.getContentSnapshot(contentId);
             if (content == null) {
-                log.warn("[RAG] 帖子不存在，跳过向量同步: contentId={}", contentId);
+                if (vectorStore instanceof QdrantVectorStore qdrant) {
+                    qdrant.deleteParent(contentId);
+                }
+                log.warn("[RAG] 帖子不存在，跳过向量写入: contentId={}", contentId);
                 return;
             }
 
@@ -123,12 +126,21 @@ private StringRedisTemplate stringRedisTemplate;
             if (content.getIsDeleted() == 1 || content.getAuditStatus() != 1) {
                 log.warn("[RAG] 帖子状态无效，删除向量（如果存在）: contentId={}, isDeleted={}, auditStatus={}",
                         contentId, content.getIsDeleted(), content.getAuditStatus());
-                deleteVectorOnly(contentId);
-                persistenceService.saveSafely();
+                if (vectorStore instanceof QdrantVectorStore qdrant && Integer.valueOf(1).equals(content.getIsDeleted())) {
+                    qdrant.deleteParent(contentId);
+                } else {
+                    deleteVectorOnly(contentId);
+                    persistenceService.saveSafely();
+                }
                 return;
             }
 
             // 第 3 步：有效帖子 → 先删旧向量（幂等）
+            if (vectorStore instanceof QdrantVectorStore qdrant) {
+                RagContextDocument ragDoc = contentDocumentConverter.toRagDocument(content);
+                qdrant.replaceDocument("POST", contentId, chunkDocumentConverter.toDocumentsForIndexing(ragDoc));
+                return;
+            }
             deleteVectorOnly(contentId);
 
             // 第 4 步：Content → RagContextDocument → chunk 切分 → 写入向量库
@@ -167,7 +179,15 @@ private StringRedisTemplate stringRedisTemplate;
 
     public void deleteByContentId(Long contentId) {
         try {
-            // 第 1 步：从向量库删除
+            if (vectorStore instanceof QdrantVectorStore qdrant) {
+                ContentSnapshotVO content = contentCounterService.getContentSnapshot(contentId);
+                if (content == null || Integer.valueOf(1).equals(content.getIsDeleted())) {
+                    qdrant.deleteParent(contentId);
+                    log.info("[RAG] 已删除父帖及回答向量: contentId={}", contentId);
+                    return;
+                }
+            }
+            // 审核驳回先清理帖子块，保留回答以便父帖重新通过后恢复召回。
             deleteVectorOnly(contentId);
 
             // 第 2 步：落盘
@@ -213,7 +233,7 @@ public void rebuildAll(int batchSize) {
         // 第 0 步：清空现有向量库（如果有）
         String filePath = ragProperties.getVectorFilePath();
         File vectorFile = new File(filePath);
-        if (vectorFile.exists()) {
+        if (!(vectorStore instanceof QdrantVectorStore) && vectorFile.exists()) {
             boolean deleted = vectorFile.delete();
             if (deleted) {
                 log.info("[RAG] 旧向量文件已删除: {}", filePath);
@@ -241,6 +261,9 @@ public void rebuildAll(int batchSize) {
                     RagContextDocument ragDoc = contentDocumentConverter.toRagDocument(content);
                     List<Document> chunkDocs = chunkDocumentConverter.toDocumentsForIndexing(ragDoc);
                     allDocuments.addAll(chunkDocs);
+                    if (vectorStore instanceof QdrantVectorStore) {
+                        continue;
+                    }
 
                     // 记录每个帖子的 chunk 数量到 Redis
                     String redisKey = RedisConstants.RAG_VEC_CHUNKS_POST_KEY + content.getContentId();
@@ -269,6 +292,9 @@ public void rebuildAll(int batchSize) {
 
     } catch (Exception e) {
         log.error("[RAG] 全量重建失败", e);
+        if (vectorStore instanceof QdrantVectorStore) {
+            throw e;
+        }
     }
 }
 
@@ -283,6 +309,10 @@ public void rebuildAll(int batchSize) {
      * @param contentId
      */
     private void deleteVectorOnly(Long contentId) {
+        if (vectorStore instanceof QdrantVectorStore qdrant) {
+            qdrant.deleteDocument("POST", contentId);
+            return;
+        }
         List<String> documentIds = new ArrayList<>();
         String redisKey = RedisConstants.RAG_VEC_CHUNKS_POST_KEY + contentId;
 

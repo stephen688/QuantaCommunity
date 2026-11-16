@@ -202,9 +202,9 @@ public interface ContentMapper {
     List<Content> selectAllForReindex(int offset, int batchSize);
 
     /**
-     * 分页查询已通过且未删除的内容，用于推荐流 Redis 冷启动预热。
+     * 稳定分页查询已审核帖子，供推荐预热和向量索引重建。
      */
-    @Select("SELECT * FROM tb_content WHERE is_deleted = 0 AND audit_status = 1 ORDER BY create_time DESC LIMIT #{offset}, #{batchSize}")
+    @Select("SELECT * FROM tb_content WHERE is_deleted = 0 AND audit_status = 1 ORDER BY create_time DESC, content_id DESC LIMIT #{offset}, #{batchSize}")
     List<Content> selectApprovedForRecommendWarmup(@Param("offset") int offset, @Param("batchSize") int batchSize);
 
 

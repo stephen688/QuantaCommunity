@@ -3,6 +3,7 @@ package com.quanta.demo0.rag.vector;
 import com.quanta.demo0.rag.properties.RagProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.vectorstore.SimpleVectorStore;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -44,7 +45,7 @@ public class VectorStorePersistenceService {
 
 
     @Autowired
-    private SimpleVectorStore vectorStore;
+    private VectorStore vectorStore;
 
 
     @Autowired
@@ -71,12 +72,15 @@ public class VectorStorePersistenceService {
      * @return true-加载成功，false-文件不存在或加载失败
      */
     public boolean loadIfExists() {
+        if (!(vectorStore instanceof SimpleVectorStore localStore)) {
+            return false;
+        }
         String filePath = ragProperties.getVectorFilePath();
         File vectorFile = new File(filePath);
 
         if (vectorFile.exists()) {
             try {
-                vectorStore.load(vectorFile);
+                localStore.load(vectorFile);
                 log.info("[RAG] 向量文件加载成功: {}", filePath);
                 return true;
             } catch (Exception e) {
@@ -114,6 +118,9 @@ public class VectorStorePersistenceService {
          * 5. 失败 → 记录 error 日志，不抛异常
          */
     public synchronized void saveSafely() {
+        if (!(vectorStore instanceof SimpleVectorStore localStore)) {
+            return;
+        }
         String filePath = ragProperties.getVectorFilePath();
 
         try {
@@ -126,7 +133,7 @@ public class VectorStorePersistenceService {
                 }
             }
 
-            vectorStore.save(vectorFile);
+            localStore.save(vectorFile);
             log.info("[RAG] 向量文件保存成功: {}", filePath);
         } catch (Exception e) {
             log.error("[RAG] 向量文件保存失败: {}", filePath, e);

@@ -6,7 +6,7 @@ import com.quanta.demo0.rag.properties.RagProperties;
 import com.quanta.demo0.rag.model.RagContextDocument;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.SimpleVectorStore;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -19,7 +19,7 @@ import java.util.List;
  * ============================
  * 作用说明
  * ============================
- * 这个类负责把 MySQL 里的回答数据同步到向量库（SimpleVectorStore）。
+ * 这个类负责把 MySQL 里的回答数据同步到当前 RAG 向量库。
  * 保证向量库和数据库的数据一致。
  * ============================
  * 同步场景（什么时候调用这个类的方法）
@@ -65,7 +65,7 @@ public class AnswerVectorSyncService {
     private RagChunkDocumentConverter chunkDocumentConverter;
 
     @Autowired
-    private SimpleVectorStore vectorStore;
+    private VectorStore vectorStore;
 
     @Autowired
     private RagProperties ragProperties;
@@ -127,6 +127,11 @@ public class AnswerVectorSyncService {
             }
 
             // 第 3 步：有效回答 → 先删旧向量（幂等）
+            if (vectorStore instanceof QdrantVectorStore qdrant) {
+                RagContextDocument ragDoc = answerDocumentConverter.toRagDocument(answer);
+                qdrant.replaceDocument("ANSWER", answerId, chunkDocumentConverter.toDocumentsForIndexing(ragDoc));
+                return;
+            }
             deleteVectorOnly(answerId);
 
             // 第 4 步：回答快照 → RagContextDocument → chunk 切分 → 写入向量库
@@ -223,6 +228,9 @@ public class AnswerVectorSyncService {
                             RagContextDocument ragDoc = answerDocumentConverter.toRagDocument(answer);
                             List<Document> chunkDocs = chunkDocumentConverter.toDocumentsForIndexing(ragDoc);
                             allDocuments.addAll(chunkDocs);
+                            if (vectorStore instanceof QdrantVectorStore) {
+                                continue;
+                            }
 
                             // 记录每个回答的 chunk 数量到 Redis
                             String redisKey = RedisConstants.RAG_VEC_CHUNKS_ANSWER_KEY + answer.getAnswerId();
@@ -251,6 +259,9 @@ public class AnswerVectorSyncService {
 
         } catch (Exception e) {
             log.error("[RAG] 全量重建回答向量失败", e);
+            if (vectorStore instanceof QdrantVectorStore) {
+                throw e;
+            }
         }
     }
 
@@ -271,6 +282,10 @@ public class AnswerVectorSyncService {
      * @param answerId 回答 ID
      */
     private void deleteVectorOnly(Long answerId) {
+        if (vectorStore instanceof QdrantVectorStore qdrant) {
+            qdrant.deleteDocument("ANSWER", answerId);
+            return;
+        }
         List<String> documentIds = new ArrayList<>();
         String redisKey = RedisConstants.RAG_VEC_CHUNKS_ANSWER_KEY + answerId;
 

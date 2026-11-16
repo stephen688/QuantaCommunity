@@ -21,6 +21,9 @@ public class RagConfig {
 
     @PostConstruct
     public void initVectorStoreDirectory() {
+        if (ragProperties.getVectorStore() == RagProperties.VectorStoreType.QDRANT) {
+            return;
+        }
         String filePath = ragProperties.getVectorFilePath();
         File file = new File(filePath);
         File parentDir = file.getParentFile();

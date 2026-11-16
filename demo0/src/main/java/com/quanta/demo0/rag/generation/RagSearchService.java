@@ -1,5 +1,5 @@
 package com.quanta.demo0.rag.generation;
-import com.quanta.demo0.rag.exception.RagRetrieveException;
+import com.quanta.demo0.platform.common.enums.AuditStatus;
 
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.user.vo.UserAuthInfoVO;
@@ -101,15 +101,16 @@ public class RagSearchService {
               return buildEmptyResponse();
 
           }
-          //3. 将候选映射为 ContentVO 列表
-          List<ContentVO> contentVOList =convertCandidatesToVO(candidates);
-
-
-          //4. AI 生成
-          RagAnswer aiAnswer = null;
-          if (enableAi && !candidates.isEmpty()) {
-              aiAnswer = generateAiAnswer(query, candidates);
+          // 先核对帖子事实。响应和 AI 引用共用同一份审核、删除及分区校验结果。
+          Map<Long, ContentSnapshotVO> visible = loadVisibleContents(candidates, contentType);
+          List<RagCandidate> visibleCandidates = candidates.stream()
+                  .filter(candidate -> visible.containsKey(candidate.getContentId())).toList();
+          if (visibleCandidates.isEmpty()) {
+              return buildEmptyResponse();
           }
+          List<ContentVO> contentVOList = convertCandidatesToVO(visibleCandidates, visible);
+
+          RagAnswer aiAnswer = enableAi ? generateAiAnswer(query, contentType, visibleCandidates) : null;
           //5. 封装响应
           RagSearchResponse response = RagSearchResponse.builder()
                   .aiAnswer(aiAnswer)
@@ -130,19 +131,20 @@ public class RagSearchService {
      * 生成 AI 总结（含 Redis 缓存）
      * ============================
      * @param query       用户搜索关键词
+     * @param contentType 当前分区
      * @param candidates  融合排序后的候选列表
      * @return RagAnswer AI 总结结果
      *   成功 → enabled=true, content=总结文本
      *   失败 → enabled=false, reason=失败原因
      */
-    private RagAnswer generateAiAnswer(String query, List<RagCandidate> candidates) {
+    private RagAnswer generateAiAnswer(String query, Integer contentType, List<RagCandidate> candidates) {
         // 1. 检查缓存开关
         if (!ragProperties.isSummaryCacheEnabled()) {
             return generateAiAnswerWithoutCache(query, candidates);
         }
 
         // 2. 构建缓存 key
-        String cacheKey = cacheKeyBuilder.buildCacheKey(query, null, candidates, ragProperties);
+        String cacheKey = cacheKeyBuilder.buildCacheKey(query, contentType, candidates, ragProperties);
 
         // 3. 尝试从 Redis 读取缓存
         try {
@@ -256,37 +258,28 @@ public class RagSearchService {
                 .build();
     }
 
-    /**
-     * 将候选列表转换为 ContentVO 列表
-     * ============================
-     * @param candidates 融合排序后的候选列表
-     * @return List<ContentVO> 帖子视图对象列表
-     */
-    private List<ContentVO> convertCandidatesToVO(List<RagCandidate> candidates) {
-        // 提取所有 contentId（去重，避免同一问题多次查询）
-        List<Long> contentIds = candidates.stream()
-                .map(RagCandidate::getContentId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .collect(Collectors.toList());
-
+    /** 用 MySQL 事实确认每个候选父帖可返回。 */
+    private Map<Long, ContentSnapshotVO> loadVisibleContents(List<RagCandidate> candidates, Integer contentType) {
+        List<Long> contentIds = candidates.stream().map(RagCandidate::getContentId)
+                .filter(Objects::nonNull).distinct().toList();
         if (contentIds.isEmpty()) {
-            return Collections.emptyList();
+            return Map.of();
         }
-
-        // 批量查询 ContentSnapshotVO 实体
         List<ContentSnapshotVO> contents = contentQueryService.getContentFactSnapshots(contentIds);
-        if (contents == null || contents.isEmpty()) {
-            log.warn("[RAG-SEARCH] 批量查询 ContentSnapshotVO 为空");
-            return Collections.emptyList();
+        if (contents == null) {
+            return Map.of();
         }
+        return contents.stream()
+                .filter(content -> Integer.valueOf(0).equals(content.getIsDeleted()))
+                .filter(content -> AuditStatus.APPROVED.getCode().equals(content.getAuditStatus()))
+                .filter(content -> contentType == null || contentType.equals(content.getContentType()))
+                .collect(Collectors.toMap(ContentSnapshotVO::getContentId, content -> content, (first, next) -> first));
+    }
 
-        // 构建 contentId → ContentSnapshotVO 映射
-        Map<Long, ContentSnapshotVO> contentMap = contents.stream()
-                .collect(Collectors.toMap(ContentSnapshotVO::getContentId, c -> c, (v1, v2) -> v1));
-
-        // 收集所有用户 ID
-        List<Long> userIds = contents.stream()
+    /** 按候选顺序组装已通过审核的帖子视图。 */
+    private List<ContentVO> convertCandidatesToVO(List<RagCandidate> candidates, Map<Long, ContentSnapshotVO> contentMap) {
+        List<Long> contentIds = candidates.stream().map(RagCandidate::getContentId).distinct().toList();
+        List<Long> userIds = contentMap.values().stream()
                 .map(ContentSnapshotVO::getPublishUserId)
                 .distinct()
                 .collect(Collectors.toList());
@@ -305,10 +298,6 @@ public class RagSearchService {
         List<ContentVO> voList = new ArrayList<>();
         for (RagCandidate candidate : candidates) {
             ContentSnapshotVO content = contentMap.get(candidate.getContentId());
-            if (content == null) {
-                continue; // 跳过不存在的帖子
-            }
-
             UserAuthInfoVO userInfo = userAuthMap.getOrDefault(content.getPublishUserId(), new UserAuthInfoVO());
             List<String> imageUrls = imageMap.getOrDefault(candidate.getContentId(), Collections.emptyList());
 

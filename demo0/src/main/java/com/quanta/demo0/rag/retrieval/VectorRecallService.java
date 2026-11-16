@@ -6,7 +6,8 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.SimpleVectorStore;
+import com.quanta.demo0.rag.vector.QdrantVectorStore;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -73,7 +74,7 @@ public class VectorRecallService {
     @Autowired
     private RagProperties ragProperties;
     @Autowired
-    private SimpleVectorStore vectorStore;
+    private VectorStore vectorStore;
 
     /**
      * 向量召回方法
@@ -108,6 +109,9 @@ public class VectorRecallService {
 
             //3. 执行向量搜索
             List<Document> documents = vectorStore.similaritySearch(searchRequest);
+            if (vectorStore instanceof QdrantVectorStore) {
+                log.info("[VECTOR-RECALL] Qdrant 稠密召回完成: hits={}", documents.size());
+            }
 
             //4. 解析向量搜索结果
             List<RagCandidate> candidates = new ArrayList<>();

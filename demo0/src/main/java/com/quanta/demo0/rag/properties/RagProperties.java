@@ -32,6 +32,20 @@ public class RagProperties {
      */
     private int dimension = 1024;
 
+    /** SIMPLE 使用原有 JSON 路径。 */
+    private VectorStoreType vectorStore = VectorStoreType.SIMPLE;
+
+    private Qdrant qdrant = new Qdrant();
+
+    public enum VectorStoreType { SIMPLE, QDRANT }
+
+    @Data
+    public static class Qdrant {
+        private String url = "http://127.0.0.1:6333";
+        private String collection = "quanta_main_rag_dense";
+        private String apiKey = "";
+    }
+
     /**
      * 向量文件持久化路径
      */

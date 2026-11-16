@@ -1,7 +1,9 @@
 package com.quanta.demo0.rag.retrieval;
 
 
-import com.quanta.demo0.rag.exception.RagRetrieveException;
+import com.quanta.demo0.answer.service.AnswerQueryService;
+import com.quanta.demo0.answer.vo.AnswerSnapshotVO;
+import com.quanta.demo0.platform.common.enums.AuditStatus;
 import com.quanta.demo0.rag.properties.RagProperties;
 import com.quanta.demo0.rag.model.RagCandidate;
 import com.quanta.demo0.platform.web.trace.TraceContext;
@@ -10,7 +12,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -73,11 +78,12 @@ public class RagRetrieveFacade {
     private RagFusionService ragFusionService;
     @Autowired
     private RagProperties ragProperties;
+    @Autowired
+    private AnswerQueryService answerQueryService;
 
 
     /**
-     * 并行检索并融合结果
-     * ============================
+     * 并行执行 ES 和稠密向量召回并按既有规则融合。
      * @param query       搜索关键词（用户输入的原始查询）
      * @param contentType 内容类型过滤：1-生活区 2-专业区 null-全部
      * @return List<RagCandidate> 融合排序后的候选列表
@@ -87,7 +93,7 @@ public class RagRetrieveFacade {
      */
 
     public List<RagCandidate> retrieveAndFuse(String query, Integer contentType) {
-        log.info("[RAG-FACADE] 开始并行检索: query={}, contentType={}", query, contentType);
+        log.info("[RAG-FACADE] 开始并行检索: contentType={}", contentType);
 
         // 从配置中获取 topK
         int esTopK = ragProperties.getEsTopK();
@@ -125,8 +131,9 @@ public class RagRetrieveFacade {
         CompletableFuture.allOf(esFuture, vectorFuture).join();
 
         // 第 4 步：获取召回结果
-        List<RagCandidate> esCandidates = esFuture.join();
-        List<RagCandidate> vectorCandidates = vectorFuture.join();
+        Map<Long, Optional<AnswerSnapshotVO>> answerFacts = new HashMap<>();
+        List<RagCandidate> esCandidates = visibleAnswers(esFuture.join(), answerFacts);
+        List<RagCandidate> vectorCandidates = visibleAnswers(vectorFuture.join(), answerFacts);
 
         // 第 5 步：检查两路是否都失败
         if (esCandidates.isEmpty() && vectorCandidates.isEmpty()) {
@@ -140,5 +147,24 @@ public class RagRetrieveFacade {
 
         log.info("[RAG-FACADE] 检索融合完成: 最终返回 {} 条", fusedCandidates.size());
         return fusedCandidates;
+    }
+
+    // 回答片段合并前查业务事实，防止索引滞后时把驳回片段拼进已通过帖子的材料。
+    private List<RagCandidate> visibleAnswers(List<RagCandidate> candidates,
+                                              Map<Long, Optional<AnswerSnapshotVO>> answerFacts) {
+        return candidates.stream().filter(candidate -> {
+            if (!"ANSWER".equals(candidate.getDocKind()) && candidate.getAnswerId() == null) {
+                return true;
+            }
+            Long answerId = candidate.getAnswerId();
+            if (answerId == null) {
+                return false;
+            }
+            return answerFacts.computeIfAbsent(answerId, id -> Optional.ofNullable(answerQueryService.getAnswerSnapshot(id)))
+                    .filter(answer -> Integer.valueOf(0).equals(answer.getIsDeleted()))
+                    .filter(answer -> AuditStatus.APPROVED.getCode().equals(answer.getAuditStatus()))
+                    .filter(answer -> Objects.equals(answer.getQuestionId(), candidate.getContentId()))
+                    .isPresent();
+        }).toList();
     }
 }

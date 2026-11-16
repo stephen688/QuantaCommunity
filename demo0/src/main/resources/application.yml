@@ -68,6 +68,11 @@ spring:
 rag:
   enabled: true
   ai-enabled: true
+  vector-store: ${RAG_VECTOR_STORE:simple}
+  qdrant:
+    url: ${RAG_QDRANT_URL:http://127.0.0.1:6333}
+    collection: ${RAG_QDRANT_COLLECTION:quanta_main_rag_dense}
+    api-key: ${RAG_QDRANT_API_KEY:}
   embedding:
     dimension: 1024
   vector:
