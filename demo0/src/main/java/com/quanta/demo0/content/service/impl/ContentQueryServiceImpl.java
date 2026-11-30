@@ -123,6 +123,23 @@ public class ContentQueryServiceImpl implements ContentQueryService {
         return convertDetailSnapshotToVO(snapshot, userInfo, viewerState);// 组装VO
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public ContentDetailSnapshot getVisibleContentDetailSnapshot(Long contentId) {
+        if (contentId == null) {
+            return null;
+        }
+        ContentDetailCacheEntry cacheEntry = contentDetailCacheService.getOrLoad(
+                contentId,
+                () -> contentDetailDataLoader.load(contentId)
+        );
+        if (cacheEntry == null || cacheEntry.state() != ContentDetailState.FOUND) {
+            return null;
+        }
+        ContentDetailSnapshot snapshot = cacheEntry.snapshot();
+        return snapshot != null && Integer.valueOf(1).equals(snapshot.auditStatus()) ? snapshot : null;
+    }
+
     /**
      * 批量快照查询（供 Feed 等场景按 id 列表取内容）。
      *
@@ -375,19 +392,19 @@ public class ContentQueryServiceImpl implements ContentQueryService {
     @Override
     public PageVO<ContentVO> getMyContentList(Long userId, Integer current, Integer size, AuditStatus auditStatus) {
         return pageQuery(userId, current, size,
-                () -> contentMapper.getMyContentsList(userId, auditStatus == null ? null : auditStatus.getCode()));
+                () -> contentMapper.getMyContentsList(userId, auditStatus == null ? null : auditStatus.getCode()), true);
     }
 
     /** 我点赞过的帖子：SQL 先按 user_id 走互动表索引拿 content_id 集合再回主表（见 ContentMapper.getMyLikedContentList）。 */
     @Override
     public PageVO<ContentVO> getMyLikedContentList(Long userId, Integer current, Integer size) {
-        return pageQuery(userId, current, size, () -> contentMapper.getMyLikedContentList(userId));
+        return pageQuery(userId, current, size, () -> contentMapper.getMyLikedContentList(userId), true);
     }
 
     /** 我收藏过的帖子：结构同 getMyLikedContentList，互动表换成 tb_content_collect。 */
     @Override
     public PageVO<ContentVO> getMyCollectContentList(Long userId, Integer current, Integer size) {
-        return pageQuery(userId, current, size, () -> contentMapper.getMyCollectContentList(userId));
+        return pageQuery(userId, current, size, () -> contentMapper.getMyCollectContentList(userId), true);
     }
 
     /**
@@ -421,6 +438,7 @@ public class ContentQueryServiceImpl implements ContentQueryService {
                 .filter(content -> AuditStatus.APPROVED.getCode().equals(content.getAuditStatus()))
                 .toList();
         List<ContentVO> voList = assembleContentVOs(visible);
+        fillPersonalListImages(voList);
         long total = visible.size();
         int totalPages = (int) Math.ceil(total / (double) pageSize);
         return PageVO.<ContentVO>builder()
@@ -435,11 +453,11 @@ public class ContentQueryServiceImpl implements ContentQueryService {
 
     @Override
     public PageVO<ContentVO> pageUserPublicContents(Long userId, Integer current, Integer size) {
-        return pageQuery(userId, current, size, () -> contentMapper.pageUserPublicContents(userId));
+        return pageQuery(userId, current, size, () -> contentMapper.pageUserPublicContents(userId), true);
     }
 
     /**
-     * 三个"我的列表"共用的分页骨架：入参校验 → PageHelper 分页 → 组装 VO → 统一 PageVO 形状。
+     * 个人列表与公开用户主页共用的分页骨架：入参校验 → PageHelper 分页 → 组装 VO → 统一 PageVO 形状。
      * 查询本身用 Supplier 传进来 —— 骨架只管"怎么分页"，各方法只声明"查什么"。
      *
      * 【PageHelper 的坑：startPage 和查询必须紧贴】
@@ -451,7 +469,7 @@ public class ContentQueryServiceImpl implements ContentQueryService {
      * totalPages 用 Math.ceil 手算 —— 典型的"余数也算一页"（5 条、每页 10 → 1 页而非 0 页）。
      */
     private PageVO<ContentVO> pageQuery(Long userId, Integer current, Integer size,
-                                        java.util.function.Supplier<Page<Content>> query) {
+                                        java.util.function.Supplier<Page<Content>> query, boolean includeImages) {
         if (userId == null) {
             throw new ContentFailedException("userId不能为空");
         }
@@ -462,6 +480,9 @@ public class ContentQueryServiceImpl implements ContentQueryService {
         List<Content> contentList = page == null || page.getResult() == null
                 ? new ArrayList<>() : page.getResult();
         List<ContentVO> voList = assembleContentVOs(contentList);
+        if (includeImages) {
+            fillPersonalListImages(voList);
+        }
         long total = page == null ? 0L : page.getTotal();
         int totalPages = (int) Math.ceil(total / (double) pageSize);
         return PageVO.<ContentVO>builder()
@@ -504,6 +525,13 @@ public class ContentQueryServiceImpl implements ContentQueryService {
                 .map(content -> convertContentToVO(content,
                         userMap.getOrDefault(content.getPublishUserId(), new UserAuthInfoVO())))
                 .toList();
+    }
+
+    /** 个人列表和公开用户主页在分页/可见性过滤后批量补齐图片，不增加逐帖图片查询。 */
+    private void fillPersonalListImages(List<ContentVO> list) {
+        Map<Long, List<String>> imagesById = getContentImageUrlsBatch(
+                list.stream().map(ContentVO::getContentId).toList());
+        list.forEach(content -> content.setImages(imagesById.getOrDefault(content.getContentId(), List.of())));
     }
 
     private ContentVO convertContentToVO(Content content, UserAuthInfoVO userInfo) {

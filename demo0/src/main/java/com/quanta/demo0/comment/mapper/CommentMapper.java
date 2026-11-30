@@ -43,6 +43,14 @@ public interface CommentMapper {
     ContentComment selectById(Long commentId);
 
     /**
+     * 管理端按 ID 读取评论事实，保留待审、驳回和软删除行。
+     *
+     * <p>这是管理端举报详情专用口径，不改变 {@link #selectById(Long)} 的写路径语义。</p>
+     */
+    @Select("select * from tb_content_comment where comment_id = #{commentId}")
+    ContentComment selectAdminDetailById(Long commentId);
+
+    /**
      * 根据被回复的评论 ID 查询评论
    //  * @param replyCommentId 被回复的评论 ID
      * @return 评论对象
@@ -164,9 +172,18 @@ public interface CommentMapper {
      */
     List<String> selectImagesByCommentId(@Param("commentId") Long commentId);
 
+    /**
+     * 管理端举报详情读取评论图片，按 sort 和主键稳定排序。
+     *
+     * <p>独立于原图片审核/用户侧读取方法，避免改变既有返回顺序语义。</p>
+     */
+    List<String> selectAdminImagesByCommentId(@Param("commentId") Long commentId);
+
     // 可见口径：audit_status = 1 且 is_deleted = 0，bot 回溯评论链专用（对比 selectById 的事实口径）
     @Select("select * from tb_content_comment where comment_id = #{commentId} and audit_status = 1 and is_deleted = 0")
     ContentComment selectVisibleById(Long commentId);
+
+    List<ContentComment> selectVisibleByIds(@Param("commentIds") List<Long> commentIds);
 
     // ===== bot 只读查询（BotCommentServiceImpl 专用）=====
     // 手工分页 limit #{offset}, #{limit} + 独立 count 语句；排序都带 comment_id 兜底，
@@ -181,20 +198,33 @@ public interface CommentMapper {
     @Select("select count(*) from tb_content_comment where user_id = #{userId} and content_id = #{postId} and audit_status = 1 and is_deleted = 0")
     long countBotHistory(@Param("userId") Long userId, @Param("postId") Long postId);
 
+    String BOT_VISIBLE_FLOORS = """
+            FROM tb_content_comment cc
+            WHERE cc.content_id = #{postId} AND cc.audit_status = 1 AND cc.is_deleted = 0
+              AND EXISTS (SELECT 1 FROM tb_content c
+                          WHERE c.content_id = cc.content_id AND c.audit_status = 1 AND c.is_deleted = 0)
+              AND (cc.answer_id IS NULL OR cc.answer_id = 0
+                   OR EXISTS (SELECT 1 FROM tb_question_answer a
+                              WHERE a.answer_id = cc.answer_id AND a.question_id = cc.content_id
+                                AND a.audit_status = 1 AND a.is_deleted = 0))
+            """;
+
     // 帖子全部可见评论按时间升序（一楼和回复混排的"楼层流"，不区分层级）
-    @Select("select * from tb_content_comment where content_id = #{postId} and audit_status = 1 and is_deleted = 0 order by create_time asc, comment_id asc limit #{offset}, #{limit}")
+    @Select("SELECT cc.* " + BOT_VISIBLE_FLOORS
+            + " ORDER BY cc.create_time ASC, cc.comment_id ASC LIMIT #{offset}, #{limit}")
     List<ContentComment> selectBotFloorsAsc(@Param("postId") Long postId,
                                             @Param("offset") int offset,
                                             @Param("limit") int limit);
 
     // 同 selectBotFloorsAsc，改为时间降序（sortType="desc" 时走这里）
-    @Select("select * from tb_content_comment where content_id = #{postId} and audit_status = 1 and is_deleted = 0 order by create_time desc, comment_id desc limit #{offset}, #{limit}")
+    @Select("SELECT cc.* " + BOT_VISIBLE_FLOORS
+            + " ORDER BY cc.create_time DESC, cc.comment_id DESC LIMIT #{offset}, #{limit}")
     List<ContentComment> selectBotFloorsDesc(@Param("postId") Long postId,
                                              @Param("offset") int offset,
                                              @Param("limit") int limit);
 
     // 与 selectBotFloorsAsc/Desc 完全同口径的 count
-    @Select("select count(*) from tb_content_comment where content_id = #{postId} and audit_status = 1 and is_deleted = 0")
+    @Select("SELECT COUNT(*) " + BOT_VISIBLE_FLOORS)
     long countBotFloors(@Param("postId") Long postId);
 
     // 批量查评论图片：一次 IN 查询按 commentId 取回，供 bot 组装节点时防 N+1

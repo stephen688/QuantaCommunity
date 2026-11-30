@@ -1,5 +1,6 @@
 package com.quanta.demo0.content.service;
 
+import com.quanta.demo0.content.vo.ContentDetailSnapshot;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.content.vo.ContentVO;
 import com.quanta.demo0.platform.common.enums.AuditStatus;
@@ -18,8 +19,8 @@ import java.util.Map;
  * ============================================================
  * 【先分清两组方法：读模型（过滤过的"视图"） vs 事实（数据库当前行）】
  * ============================================================
- * 读模型组：getContentDetail、getContentSnapshots、getMy* 系列、pageUserPublicContents
- *   —— 只返回"已审核且未删除"的可见内容，服务 C 端页面；
+ * 读模型组：getContentDetail、getVisibleContentDetailSnapshot、getContentSnapshots、
+ *   getMy* 系列、pageUserPublicContents —— 只返回"已审核且未删除"的可见内容；
  * 事实组：getContentSnapshot、getContentFactSnapshots、getContentFactImageUrls、
  *   lockContentSnapshot、*ForReindex 系列 —— **不过滤审核态/删除态**，
  *   服务写入校验、索引对账、派生索引重建（必须看见全部事实才能正确对账）。
@@ -37,6 +38,18 @@ public interface ContentQueryService {
      * 浏览历史**永远不进缓存**、每次单独计算——这是快照能被所有访问者共享的前提。
      */
     ContentVO getContentDetail(Long contentId);
+
+    /**
+     * 读取可见帖子的共享详情快照，供 Bot 和后台调用。
+     *
+     * <p>复用 {@link ContentDetailCacheService} 的 L1 本地缓存、L2 Redis 和负缓存。
+     * 不补查作者资料、不计算点赞或收藏状态、不记录浏览历史，也不依赖 BaseContext。</p>
+     *
+     * @param contentId 帖子 ID
+     * @return 可见的详情快照；ID 或缓存条目为空、状态非 FOUND、快照为空，
+     *         或审核状态不等于 1（含 null）时返回 null
+     */
+    ContentDetailSnapshot getVisibleContentDetailSnapshot(Long contentId);
 
     /**
      * 按 id 批量取可见内容快照（Feed/推荐列表装配用）。

@@ -6,13 +6,13 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.io.Serializable;
+import java.util.List;
 
-/** bot 视角的帖子主楼摘要（C-2①）。 */
 /**
- * 【为什么存在：Bot 消费"主楼"只需要四个字段】
- * QuantaBot 在评论链路里要读帖子原文做回答，postId/userId/title/content 就够了 ——
- * 计数、审核状态、访问者状态一概不给。给外部 Bot 的数据按"最小必要"裁剪，
- * 而不是把内部读模型整个递出去（对比用户侧的 ContentVO：字段按页面需求裁剪）。
+ * Bot 视角的帖子主楼摘要（C-2①）。
+ *
+ * QuantaBot 在评论链路中只需要 postId、userId、title、content 和 images，
+ * 用于读取主帖原文并提示附图。对外响应仅开放这些必要字段。
  * 它作为 BotCommentChainVO.post 嵌在评论链路响应里，由 comment 域经
  * BotCommentServiceImpl 装配 —— 字段只出不进，客户端传值无意义。
  */
@@ -35,4 +35,7 @@ public class BotPostVO implements Serializable {
 
     /** 帖子正文（主楼内容，不含评论与回答） */
     private String content;
+
+    /** 主帖图片 URL 列表，无图时返回空列表，与 Bot 评论节点口径一致。 */
+    private List<String> images;
 }

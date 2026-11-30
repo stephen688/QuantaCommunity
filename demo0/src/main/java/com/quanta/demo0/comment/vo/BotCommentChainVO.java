@@ -32,6 +32,12 @@ public class BotCommentChainVO implements Serializable {
     // ContentQueryService.getContentSnapshot 装配，客户端传值无意义。
     private BotPostVO post;
 
+    private Answer answer;
+
+    public record Answer(Long answerId, Long questionId, Long userId, String content)
+            implements Serializable {
+    }
+
     // 触发评论及其全部祖先：orderedChain 迭代的是链栈（head 先出），
     // 顺序为最早祖先在前、触发评论在最后，即时间正序。
     private List<BotCommentNodeVO> chain;

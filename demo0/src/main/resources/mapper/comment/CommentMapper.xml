@@ -211,11 +211,26 @@
         WHERE comment_id = #{commentId}
     </select>
 
+    <select id="selectAdminImagesByCommentId" resultType="java.lang.String">
+        SELECT image_url FROM tb_comment_image
+        WHERE comment_id = #{commentId}
+        ORDER BY sort ASC
+    </select>
+
     <select id="selectImagesByCommentIds" resultType="com.quanta.demo0.comment.entity.CommentImage">
         SELECT comment_id, image_url FROM tb_comment_image
         WHERE comment_id IN
         <foreach collection="commentIds" item="commentId" open="(" separator="," close=")">
             #{commentId}
         </foreach>
+    </select>
+    <select id="selectVisibleByIds" resultType="com.quanta.demo0.comment.entity.ContentComment">
+        SELECT *
+        FROM tb_content_comment
+        WHERE audit_status = 1 AND is_deleted = 0
+          AND comment_id IN
+          <foreach collection="commentIds" item="id" open="(" separator="," close=")">
+              #{id}
+          </foreach>
     </select>
 </mapper>

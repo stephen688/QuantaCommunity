@@ -1,5 +1,10 @@
 package com.quanta.demo0.comment.service.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.quanta.demo0.answer.service.AnswerQueryService;
+import com.quanta.demo0.answer.vo.AnswerSnapshotVO;
 import com.quanta.demo0.comment.vo.BotCommentChainVO;
 import com.quanta.demo0.comment.vo.BotCommentHistoryVO;
 import com.quanta.demo0.comment.vo.BotCommentNodeVO;
@@ -10,19 +15,25 @@ import com.quanta.demo0.comment.entity.ContentComment;
 import com.quanta.demo0.comment.exception.CommentFailedException;
 import com.quanta.demo0.comment.mapper.CommentMapper;
 import com.quanta.demo0.content.service.ContentQueryService;
-import com.quanta.demo0.content.vo.ContentSnapshotVO;
+import com.quanta.demo0.content.vo.ContentDetailSnapshot;
 import com.quanta.demo0.comment.service.BotCommentService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -43,65 +54,177 @@ import java.util.stream.Collectors;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class BotCommentServiceImpl implements BotCommentService {
 
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final int MAX_CHAIN_DEPTH = 50;
+    private static final int MAX_ANCESTORS = 49; // 50 层总上限，给触发评论留一位
+    private static final String ANCESTOR_KEY_PREFIX = "quantabot:comment-ancestors:v1:";
+    private static final Duration ANCESTOR_TTL = Duration.ofMinutes(15);
     private static final int MAX_PAGE_SIZE = 200;
 
     private final CommentMapper commentMapper;
     private final ContentQueryService contentQueryService;
+    private final AnswerQueryService answerQueryService;
+    private final StringRedisTemplate redis;
+    private final ObjectMapper objectMapper;
 
-    /**
-     * 从触发评论（通常是 @到 bot 的那条）沿祖先链向上回溯，输出"最早祖先 -> 触发评论"的时间正序链。
-     *
-     * <p>【锚点选择】每层先看 replyCommentId（"我在回复谁"），没有再看 parentId（"我挂在哪一楼"），
-     * 两者都空或为 0 即到达根。</p>
-     * <p>【防环 + 兜底】visitedCommentIds.add() 返回 false 说明这条链回指了已访问节点，立即停；
-     * MAX_CHAIN_DEPTH = 50 兜底超长链，防止脏数据把 bot 拖进深循环。</p>
-     * <p>【为什么用栈】ArrayDeque.push 是头插：从触发评论逐层向祖先 push，
-     * 收尾转 List 的迭代顺序恰好就是"祖先在前、触发评论在后"的时间正序，免一次 reverse。</p>
-     */
-    // 评论链口，获取评论链（包含所有回复）
     @Override
     public BotCommentChainVO getChain(Long commentId) {
-        ContentComment trigger = commentMapper.selectVisibleById(commentId);//
+        long startedAt = System.nanoTime();
+        ContentComment trigger = commentMapper.selectVisibleById(commentId);
         if (trigger == null) {
             throw new CommentFailedException("评论不存在或不可见");
         }
-        ContentSnapshotVO post = contentQueryService.getContentSnapshot(trigger.getContentId());
-        if (post == null) {
-            throw new CommentFailedException("帖子不存在或已删除");
+        ContentDetailSnapshot post = contentQueryService.getVisibleContentDetailSnapshot(trigger.getContentId());
+        if (post == null || !Integer.valueOf(1).equals(post.auditStatus())) {
+            throw new CommentFailedException("帖子不存在或不可见");
         }
-
-        Deque<ContentComment> chainStack = new ArrayDeque<>();// 评论链栈
-        Set<Long> visitedCommentIds = new HashSet<>();// 已访问评论ID集合
-        ContentComment current = trigger;// 当前评论
-        // 递归遍历评论链，直到到达根评论或最大深度
-        while (current != null
-                && visitedCommentIds.add(current.getCommentId())
-                && chainStack.size() < MAX_CHAIN_DEPTH) {
-            chainStack.push(current);
-            Long ancestorId = current.getReplyCommentId() != null
-                    ? current.getReplyCommentId()
-                    : current.getParentId();
-            current = ancestorId == null || ancestorId == 0L
-                    ? null
-                    : commentMapper.selectVisibleById(ancestorId);
-        }
-
-        // 评论链栈中的评论按时间顺序排序
-        List<ContentComment> orderedChain = new ArrayList<>(chainStack);
+        BotCommentChainVO.Answer answer = loadAnswer(trigger);
+        List<ContentComment> orderedChain = new ArrayList<>(loadAncestors(trigger));
+        Collections.reverse(orderedChain);
+        orderedChain.add(trigger);
+        List<BotCommentNodeVO> nodes = toNodes(orderedChain);
+        log.debug("bot comment chain commentId={} nodes={} durationMs={}",
+                commentId, nodes.size(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
         return BotCommentChainVO.builder()
                 .post(BotPostVO.builder()
-                        .postId(post.getContentId())
-                        .userId(post.getPublishUserId())
-                        .title(post.getTitle())
-                        .content(post.getContent())
+                        .postId(post.contentId())
+                        .userId(post.publishUserId())
+                        .title(post.title())
+                        .content(post.content())
+                        .images(post.images() == null ? List.of() : post.images())
                         .build())
-                .chain(toNodes(orderedChain))
+                .answer(answer)
+                .chain(nodes)
                 .build();
+    }
+
+    private BotCommentChainVO.Answer loadAnswer(ContentComment trigger) {
+        Long answerId = normalizeParentId(trigger.getAnswerId());
+        if (answerId == null) {
+            return null;
+        }
+        AnswerSnapshotVO answer = answerQueryService.getAnswerSnapshot(answerId);
+        if (answer == null || !answerId.equals(answer.getAnswerId())
+                || !Objects.equals(trigger.getContentId(), answer.getQuestionId())
+                || !visible(answer.getAuditStatus(), answer.getIsDeleted())) {
+            throw new CommentFailedException("回答不存在或不可见");
+        }
+        return new BotCommentChainVO.Answer(answerId, answer.getQuestionId(),
+                answer.getUserId(), answer.getContent());
+    }
+
+    private List<ContentComment> loadAncestors(ContentComment trigger) {
+        Long anchorId = replyTarget(trigger);
+        if (anchorId == null) {
+            return List.of();
+        }
+        String key = ANCESTOR_KEY_PREFIX + anchorId;
+        List<Long> cachedIds = readAncestorCache(key, anchorId, trigger.getCommentId());
+        if (!cachedIds.isEmpty()) {
+            List<ContentComment> cached = loadCachedPath(trigger, cachedIds);
+            if (cached != null) {
+                log.debug("bot comment ancestors commentId={} ancestorQueries=1 cache=hit",
+                        trigger.getCommentId());
+                return cached;
+            }
+        }
+
+        List<ContentComment> rows = new ArrayList<>();
+        Set<Long> visited = new HashSet<>();
+        visited.add(trigger.getCommentId());
+        Long nextId = anchorId;
+        int queries = cachedIds.isEmpty() ? 0 : 1;
+        while (nextId != null && rows.size() < MAX_ANCESTORS && visited.add(nextId)) {
+            ContentComment row = commentMapper.selectVisibleById(nextId);
+            queries++;
+            if (!belongsToBranch(trigger, row)) {
+                break;
+            }
+            rows.add(row);
+            nextId = replyTarget(row);
+        }
+        if (nextId == null || (rows.size() == MAX_ANCESTORS && !visited.contains(nextId))) {
+            writeAncestorCache(key, rows);
+        }
+        log.debug("bot comment ancestors commentId={} ancestorQueries={} cache=miss",
+                trigger.getCommentId(), queries);
+        return rows;
+    }
+
+    /** 空列表表示锚点已不可见，null 表示路径变化，需要按照实际回复关系重新读取。 */
+    private List<ContentComment> loadCachedPath(ContentComment trigger, List<Long> ids) {
+        Map<Long, ContentComment> byId = commentMapper.selectVisibleByIds(ids).stream()
+                .collect(Collectors.toMap(ContentComment::getCommentId, Function.identity()));
+        List<ContentComment> rows = new ArrayList<>();
+        Long expected = replyTarget(trigger);
+        for (Long id : ids) {
+            if (!id.equals(expected)) {
+                return null;
+            }
+            ContentComment row = byId.get(id);
+            if (!belongsToBranch(trigger, row)) {
+                return rows;
+            }
+            rows.add(row);
+            expected = replyTarget(row);
+        }
+        return expected == null || ids.size() == MAX_ANCESTORS ? rows : null;
+    }
+
+    private List<Long> readAncestorCache(String key, Long anchorId, Long triggerId) {
+        try {
+            String raw = redis.opsForValue().get(key);
+            if (raw == null || raw.length() > MAX_ANCESTORS * 21 + 2) {
+                return List.of();
+            }
+            JsonNode array = objectMapper.readTree(raw);
+            if (array == null || !array.isArray() || array.isEmpty() || array.size() > MAX_ANCESTORS) {
+                return List.of();
+            }
+            List<Long> ids = new ArrayList<>();
+            Set<Long> seen = new HashSet<>();
+            seen.add(triggerId);
+            for (JsonNode item : array) {
+                if (!item.isIntegralNumber() || !item.canConvertToLong()
+                        || item.longValue() <= 0 || !seen.add(item.longValue())) {
+                    return List.of();
+                }
+                ids.add(item.longValue());
+            }
+            return anchorId.equals(ids.get(0)) ? ids : List.of();
+        } catch (DataAccessException | JsonProcessingException exc) {
+            log.debug("bot comment ancestor cache read failed key={} type={}", key,
+                    exc.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    private void writeAncestorCache(String key, List<ContentComment> rows) {
+        try {
+            String ids = objectMapper.writeValueAsString(
+                    rows.stream().map(ContentComment::getCommentId).toList());
+            redis.opsForValue().set(key, ids, ANCESTOR_TTL);
+        } catch (DataAccessException | JsonProcessingException exc) {
+            log.debug("bot comment ancestor cache write failed key={} type={}", key,
+                    exc.getClass().getSimpleName());
+        }
+    }
+
+    private Long replyTarget(ContentComment row) {
+        Long direct = normalizeParentId(row.getReplyCommentId());
+        return direct != null ? direct : normalizeParentId(row.getParentId());
+    }
+
+    private boolean belongsToBranch(ContentComment trigger, ContentComment row) {
+        return row != null && Objects.equals(trigger.getContentId(), row.getContentId())
+                && Objects.equals(normalizeParentId(trigger.getAnswerId()), normalizeParentId(row.getAnswerId()));
+    }
+
+    private boolean visible(Integer auditStatus, Integer isDeleted) {
+        return Integer.valueOf(1).equals(auditStatus) && Integer.valueOf(0).equals(isDeleted);
     }
 
     /**
