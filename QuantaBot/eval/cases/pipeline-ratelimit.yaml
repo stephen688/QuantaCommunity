@@ -4,7 +4,6 @@ scenario: 0
 scenario_name: 同帖回复上限拦截
 mode: 生活玩梗
 tier: pipeline
-memories: []
 kv_presets:
   - { key: "quantabot:ratelimit:post:4004", value: "3", ttl_seconds: 172800 }
 trigger:

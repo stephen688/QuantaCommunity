@@ -1,5 +1,5 @@
-"""memory —— 记忆层（对话级/用户级/长期级）。
+"""memory —— 对话辅助和知识检索的向量端口。
 
-职责：定义记忆读写接口（ports），供 pipeline 依赖。
-边界：实现不写在本包（Redis/Qdrant 适配器在 infra）；不直接 import qdrant-client/redis。
+职责：定义知识索引向量端口，提供旧同帖对话键的读写工具。
+边界：Redis 与 Qdrant 适配器在 infra。
 """

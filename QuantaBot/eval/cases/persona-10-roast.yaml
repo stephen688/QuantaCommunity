@@ -5,7 +5,6 @@ scenario: 10
 scenario_name: 被怼接得住
 mode: 生活玩梗
 tier: persona
-memories: []
 trigger:
   post: { postId: 1002, userId: 7, title: 吐槽, content: 你就是个机器人懂个屁 }
   comment: { commentId: 9002, userId: 42, content: "@框框 你就是个机器人懂个屁" }

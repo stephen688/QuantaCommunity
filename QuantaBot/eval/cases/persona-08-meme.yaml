@@ -4,7 +4,6 @@ scenario: 8
 scenario_name: 被@接梗
 mode: 生活玩梗
 tier: persona
-memories: []
 trigger:
   post: { postId: 10008, userId: 15, title: 早八生存记, content: 明早八点有课，今晚还要赶作业，宿舍群里都在说早八刺客又来收人了。 }
   comment: { commentId: 9108, userId: 42, content: "@框框 早八刺客又来了，给个活下去的办法" }

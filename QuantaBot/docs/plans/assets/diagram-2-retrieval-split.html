@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1600px; height: 900px; overflow: hidden;
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    background-color: #FCF9F2;
+    background-image:
+      linear-gradient(to right, rgba(30, 58, 95, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(30, 58, 95, 0.055) 1px, transparent 1px);
+    background-size: 28px 28px;
+    color: #162B49;
+    padding: 34px 44px 28px;
+    display: flex; flex-direction: column;
+  }
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 22px;
+  }
+  .title-wrap h1 { font-size: 32px; font-weight: 800; color: #162B49; }
+  .title-wrap p { font-size: 17px; color: #475569; margin-top: 6px; }
+  .example-pill {
+    background: #FFFBEB; border: 2px solid #D97706; border-radius: 14px;
+    padding: 10px 18px; font-size: 16px; color: #92400E; font-weight: 700;
+  }
+
+  .canvas {
+    position: relative; flex: 1;
+    display: grid; grid-template-columns: 270px 64px 1fr 64px 330px;
+    align-items: center;
+  }
+
+  .left-col {
+    display: flex; flex-direction: column; gap: 18px;
+  }
+  .router-box {
+    background: #1E3A5F; color: #FFFFFF; border-radius: 18px;
+    padding: 20px 18px; text-align: center;
+    box-shadow: 0 5px 0 rgba(22,43,73,0.18);
+  }
+  .router-box h2 { font-size: 22px; font-weight: 800; margin-bottom: 8px; }
+  .router-box p { font-size: 15px; color: #DBEAFE; line-height: 1.5; }
+
+  .route-list {
+    background: #FFFFFF; border: 2.5px solid #1E3A5F; border-radius: 18px;
+    padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    box-shadow: 0 4px 0 rgba(30,58,95,0.08);
+  }
+  .route-item {
+    border-radius: 12px; padding: 11px 14px; border: 2px solid #1E3A5F;
+  }
+  .r1 { background: #EFF6FF; }
+  .r2 { background: #ECFDF5; }
+  .r3 { background: #FEF3C7; border-color: #D97706; }
+  .route-item b { display: block; font-size: 17px; color: #162B49; margin-bottom: 3px; }
+  .route-item span { font-size: 14.5px; color: #334155; font-weight: 600; }
+
+  .mid-col {
+    display: flex; flex-direction: column; gap: 22px; height: 100%; justify-content: center;
+  }
+  .lane {
+    border: 2.5px solid #1E3A5F; border-radius: 20px; padding: 20px 22px;
+    box-shadow: 0 5px 0 rgba(30,58,95,0.10);
+  }
+  .lane-top { background: #EFF6FF; }
+  .lane-bot { background: #ECFDF5; }
+
+  .lane-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .lane-title { font-size: 22px; font-weight: 800; color: #162B49; display: flex; align-items: center; gap: 10px; }
+  .pill-blue { background: #1D4ED8; color: #fff; font-size: 14px; font-weight: 800; padding: 4px 12px; border-radius: 999px; }
+  .pill-green { background: #047857; color: #fff; font-size: 14px; font-weight: 800; padding: 4px 12px; border-radius: 999px; }
+  .limit-badge {
+    background: #FFFFFF; border: 2px solid #D97706; color: #B45309;
+    font-size: 14.5px; font-weight: 800; padding: 4px 12px; border-radius: 999px;
+  }
+
+  .steps-row {
+    display: flex; align-items: center; gap: 12px;
+  }
+  .step-card {
+    flex: 1; background: #FFFFFF; border: 2px solid #1E3A5F; border-radius: 14px;
+    padding: 14px 14px; text-align: center;
+  }
+  .step-card b { display: block; font-size: 18px; color: #162B49; margin-bottom: 5px; }
+  .step-card span { font-size: 14.5px; color: #475569; font-weight: 600; line-height: 1.4; display: block; }
+  .big-arrow { font-size: 26px; font-weight: 900; color: #1E3A5F; flex-shrink: 0; }
+
+  .shield-bar {
+    margin-top: 14px; background: #FFFFFF; border: 1.5px dashed #1E3A5F;
+    border-radius: 12px; padding: 10px 16px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 15px; font-weight: 700; color: #1E3A5F;
+  }
+
+  .parallel-banner {
+    align-self: center;
+    background: #FFFBEB; border: 2px solid #D97706; color: #92400E;
+    border-radius: 999px; padding: 7px 22px; font-size: 16px; font-weight: 800;
+  }
+
+  .right-col {
+    background: #FFFBEB; border: 2.5px solid #1E3A5F; border-radius: 20px;
+    padding: 20px; display: flex; flex-direction: column; gap: 14px;
+    box-shadow: 0 5px 0 rgba(30,58,95,0.10);
+  }
+  .right-col h2 { font-size: 22px; font-weight: 800; color: #162B49; text-align: center; }
+
+  .merge-card {
+    background: #FFFFFF; border: 2px solid #1E3A5F; border-radius: 14px;
+    padding: 14px 15px;
+  }
+  .merge-card > b { display: block; font-size: 17.5px; color: #162B49; margin-bottom: 6px; }
+  .merge-card p { font-size: 15px; color: #334155; line-height: 1.55; font-weight: 600; }
+  .merge-card p b { color: #162B49; font-weight: 800; }
+  .tag-ok { display: inline-block; background: #D1FAE5; color: #065F46; font-size: 13.5px; font-weight: 800; padding: 3px 10px; border-radius: 999px; margin-bottom: 6px; }
+  .tag-warn { display: inline-block; background: #FEE2E2; color: #B91C1C; font-size: 13.5px; font-weight: 800; padding: 3px 10px; border-radius: 999px; margin-bottom: 6px; }
+
+  .final-pill {
+    background: #047857; color: #FFFFFF; border-radius: 12px;
+    padding: 12px; text-align: center; font-size: 17px; font-weight: 800;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <h1>图 2 · 可查证资料双路分流查证流程</h1>
+      <p>校内政策走类 Skill 分层 Markdown 保精度；社区采纳回答直接调主站双路检索省维护</p>
+    </div>
+    <div class="example-pill">例子：「2026 级能跨学院转专业吗？要走哪些手续？」</div>
+  </div>
+
+  <div class="canvas">
+    <!-- Left: Routing -->
+    <div class="left-col">
+      <div class="router-box">
+        <h2>决策判断查证类型</h2>
+        <p>一次决策直接分清<br>该查哪条路</p>
+      </div>
+      <div class="route-list">
+        <div class="route-item r1">
+          <b>① 纯制度题</b>
+          <span>“奖助学金绩点多少” → 只走上路</span>
+        </div>
+        <div class="route-item r2">
+          <b>② 纯经验题</b>
+          <span>“XX 老师给分咋样” → 只走下路</span>
+        </div>
+        <div class="route-item r3">
+          <b>③ 混合题（本例）</b>
+          <span>资格 + 手续 → 上下并行查！</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Left Connectors SVG -->
+    <svg width="64" height="580" viewBox="0 0 64 580">
+      <path d="M 0 290 L 28 290 L 28 145 L 54 145" fill="none" stroke="#1D4ED8" stroke-width="3"/>
+      <polygon points="62,145 50,138 50,152" fill="#1D4ED8"/>
+      <path d="M 28 290 L 28 455 L 54 455" fill="none" stroke="#047857" stroke-width="3"/>
+      <polygon points="62,455 50,448 50,462" fill="#047857"/>
+    </svg>
+
+    <!-- Middle: Two Lanes -->
+    <div class="mid-col">
+      <!-- Top Lane -->
+      <div class="lane lane-top">
+        <div class="lane-head">
+          <div class="lane-title"><span class="pill-blue">上路 · 政策</span> 校内通知与规章（类 Skill 分层 Markdown）</div>
+          <span class="limit-badge">最多查 2 轮 · 超时兜底</span>
+        </div>
+        <div class="steps-row">
+          <div class="step-card">
+            <b>1. 查总目录</b>
+            <span>INDEX.md<br>定位「转专业」</span>
+          </div>
+          <span class="big-arrow">→</span>
+          <div class="step-card">
+            <b>2. 翻主题清单</b>
+            <span>转专业.md<br>挑出 2026 级通知</span>
+          </div>
+          <span class="big-arrow">→</span>
+          <div class="step-card">
+            <b>3. 整节读原文</b>
+            <span>读清申请资格<br>+ 例外条款</span>
+          </div>
+        </div>
+        <div class="shield-bar">
+          <span>防脏读三保险：</span>
+          <span>① 主站改/撤即同步</span>
+          <span>② 命中回主站核对有效期</span>
+          <span>③ 定时全量对账兜底</span>
+        </div>
+      </div>
+
+      <div class="parallel-banner">⚡ 混合题上下两条路并行发起，耗时取较慢的一条，不叠加</div>
+
+      <!-- Bottom Lane -->
+      <div class="lane lane-bot">
+        <div class="lane-head">
+          <div class="lane-title"><span class="pill-green">下路 · 经验</span> 社区已采纳人类回答（主站双路检索）</div>
+          <span class="limit-badge" style="border-color:#047857;color:#065F46;">复用长连接 · 零额外存储</span>
+        </div>
+        <div class="steps-row">
+          <div class="step-card">
+            <b>1. 调主站检索</b>
+            <span>复用现有长连接<br>只滤「已采纳+可见」</span>
+          </div>
+          <span class="big-arrow">→</span>
+          <div class="step-card">
+            <b>2. ES + 向量双路</b>
+            <span>直接复用主站现成<br>双路检索与融合排序</span>
+          </div>
+          <span class="big-arrow">→</span>
+          <div class="step-card">
+            <b>3. 拿 Top-K 经验</b>
+            <span>取出学长办理流程<br>并标明「社区经验」</span>
+          </div>
+        </div>
+        <div class="shield-bar" style="border-color:#047857;color:#065F46;">
+          <span>同步怎么保？</span>
+          <span>直接白嫖主站原有 Outbox + ES 对账同步，改删/取消采纳实时生效</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Connectors SVG -->
+    <svg width="64" height="580" viewBox="0 0 64 580">
+      <path d="M 0 145 L 30 145 L 30 290 L 54 290" fill="none" stroke="#1E3A5F" stroke-width="3"/>
+      <path d="M 0 455 L 30 455 L 30 290" fill="none" stroke="#1E3A5F" stroke-width="3"/>
+      <polygon points="62,290 50,283 50,297" fill="#1E3A5F"/>
+    </svg>
+
+    <!-- Right: Merge & Fallback -->
+    <div class="right-col">
+      <h2>合并证据与诚实兜底</h2>
+      <div class="merge-card">
+        <b>占位规则：政策原文优先</b>
+        <p>混合命中时先放政策原文，再把剩余坑位给社区经验（最多 3 份），防经验把政策挤掉。</p>
+      </div>
+      <div class="merge-card">
+        <span class="tag-ok">✓ 查到适用政策</span>
+        <p>附出处答清<b>资格 + 例外</b>，再补充标明「社区经验」的办理贴士。</p>
+      </div>
+      <div class="merge-card">
+        <span class="tag-warn">! 缺政策 / 超 2 轮</span>
+        <p>老实说<b>「现行政策无法确认」</b>，绝不拿社区经验或旧政策冒充官方规定。</p>
+      </div>
+      <div class="final-pill">生成回复 → 提交主站审核</div>
+    </div>
+  </div>
+</body>
+</html>

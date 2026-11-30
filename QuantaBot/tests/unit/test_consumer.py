@@ -9,8 +9,6 @@ from quanta_bot.infra.audit_db import SQLiteAudit
 from quanta_bot.infra.deepseek import FakeLLM
 from quanta_bot.infra.kv import InMemoryKV
 from quanta_bot.infra.main_service import FakeCommentTreeFetcher, FakeReplyWriter
-from quanta_bot.memory.ports import HashEmbeddingClient
-from quanta_bot.memory.user_memory import InMemoryUserMemoryStore
 from quanta_bot.pipeline.context import LLMSummarizer
 from quanta_bot.pipeline.persona import PersonaLibrary
 from quanta_bot.pipeline.pipeline import PipelineDeps
@@ -56,7 +54,6 @@ def _deps(tmp_path) -> tuple[PipelineDeps, SQLiteAudit, FakeReplyWriter, InMemor
         control_plane=ControlPlane(kv),
         comment_tree=FakeCommentTreeFetcher(),
         persona=PersonaLibrary(),  # M3 必填三件（人格/记忆/摘要）
-        memory_store=InMemoryUserMemoryStore(HashEmbeddingClient()),
         summarizer=LLMSummarizer(llm),
     )
     return deps, audit, writer, kv

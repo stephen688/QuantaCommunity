@@ -4,7 +4,6 @@ scenario: 0
 scenario_name: 成本枯竭规则兜底
 mode: 专业答疑
 tier: pipeline
-memories: []
 preset_cost_li: 28500
 trigger:
   post: { postId: 3001, userId: 1, title: 求助, content: 选课系统今天打不开了 }

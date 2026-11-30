@@ -67,4 +67,5 @@ def test_emotion_prompt_has_an_executable_brevity_budget() -> None:
     assert "不超过 3 句" in prompt
     assert "正文不超过 65 个汉字" in prompt
     assert "只给一个小动作" in prompt
-    assert "共情句与记忆句不得重复同义" in prompt
+    assert "共情表达避免重复" in prompt
+    assert "只引用当前对话中明确提到的经历" in prompt

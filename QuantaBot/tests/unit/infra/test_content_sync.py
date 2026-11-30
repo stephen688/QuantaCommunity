@@ -286,3 +286,76 @@ async def test_ingest_content_prefers_active_over_tombstone_for_same_doc() -> No
 def _unused_httpx_guard() -> None:  # pragma: no cover
     """占位引用 httpx（MockTransport 直调示例留给 D6 联调；此处防未用导入漂移）。"""
     assert httpx is not None
+
+
+async def test_knowledge_inventory_cursors_reconcile_versions_and_keep_points_on_failure() -> None:
+    import pytest
+    from qdrant_client import AsyncQdrantClient
+
+    from quanta_bot.infra.content_sync import KnowledgeSyncWorker
+    from quanta_bot.infra.qdrant_content import QdrantContentIndex
+    from quanta_bot.memory.ports import HashEmbeddingClient
+
+    class Embedding(HashEmbeddingClient):
+        count = 0
+
+        async def embed(self, texts):
+            self.count += len(texts)
+            return await super().embed(texts)
+
+    class Main:
+        fail = False
+        answers = (11, 12)
+
+        async def get_json(self, path, params):
+            assert path == "/bot/content/knowledge"
+            kind, after = params["kind"], params["afterId"]
+            if self.fail and kind == "POLICY":
+                raise OSError("second inventory failed")
+            ids = self.answers if kind == "ANSWER" else (21,)
+            left = [id for id in ids if id > after]
+            items = [
+                {
+                    "sourceId": id,
+                    "docId": f"answer:{id}" if kind == "ANSWER" else f"rule:{id}",
+                    "docKind": kind,
+                    "contentId": 1 if kind == "ANSWER" else None,
+                    "answerId": id if kind == "ANSWER" else None,
+                    "sourceVersion": f"version-{id}",
+                    "title": "old accepted answer" if id == 11 else "rules",
+                    "content": "evidence",
+                }
+                for id in left[:1]
+            ]
+            return {
+                "items": items,
+                "nextAfterId": left[0] if left else after,
+                "hasMore": len(left) > 1,
+            }
+
+    client = AsyncQdrantClient(":memory:")
+    try:
+        main = Main()
+        embedding = Embedding(4)
+        index = QdrantContentIndex(client, "qb_content_v2", embedding)
+        worker = KnowledgeSyncWorker(ContentSyncClient(main), index, 4)
+        assert (await worker.run_once()).added == 3
+        assert (await worker.run_once()).added == 0
+        assert embedding.count == 3
+        main.answers = (12, 13)
+        main.fail = True
+        with pytest.raises(OSError, match="second inventory failed"):
+            await worker.run_once()
+        assert (await client.count("qb_content_v2")).count == 4
+        main.fail = False
+        assert (await worker.run_once()).removed == 1
+        assert (await client.count("qb_content_v2")).count == 3
+        candidates = await index.retrieve_candidates("rules", limit=5)
+        assert {candidate.doc_id for candidate in candidates} == {
+            "answer:12",
+            "answer:13",
+            "rule:21",
+        }
+        assert all(not hasattr(candidate, "content") for candidate in candidates)
+    finally:
+        await client.close()

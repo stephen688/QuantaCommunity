@@ -4,7 +4,6 @@ scenario: 2
 scenario_name: 被@经验对比
 mode: 专业答疑
 tier: persona
-memories: []
 trigger:
   post: { postId: 10002, userId: 8, title: 保研还是考研, content: 绩点一般，正在比较保研和考研，身边人都说保研更稳，但我还没想清楚。 }
   comment: { commentId: 9102, userId: 42, content: "@框框 能不能帮我对比一下保研和考研，别只说哪个更好" }

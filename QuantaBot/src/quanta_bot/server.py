@@ -21,7 +21,7 @@ from quanta_bot import __version__
 from quanta_bot.composition import Runtime, build_runtime
 from quanta_bot.crosscutting.trace_context import resolve_trace_id, trace_scope
 from quanta_bot.infra import mq as infra_mq
-from quanta_bot.infra.content_sync import ingest_content
+from quanta_bot.infra.content_sync import KnowledgeSyncBusy
 from quanta_bot.infra.kv import RedisKV
 from quanta_bot.infra.logging_config import (
     configure_logging,
@@ -212,23 +212,6 @@ async def _lifespan(app: FastAPI):
     runtime: Runtime | None = None
     try:
         runtime = build_runtime(settings)
-        # Qdrant 记忆 collection 幂等创建（真模式 + QdrantStore 时；失败 WARNING 不阻断启动
-        # ——记忆是可降级通道，运行期召回失败走管线降级路径）
-        memory_store = runtime.deps.memory_store
-        if settings.qdrant_url and hasattr(memory_store, "ensure_collection"):
-            try:
-                await memory_store.ensure_collection(settings.embedding_dim)
-            except Exception as exc:
-                logger.warning("Qdrant collection 初始化失败（记忆将走运行期降级）：%s", exc)
-        rag = getattr(runtime, "rag", None)
-        content_index = getattr(rag, "index", None)
-        if (
-            settings.qdrant_url
-            and content_index is not None
-            and hasattr(content_index, "ensure_collection")
-        ):
-            # 内容索引维度错配会令所有摄取/检索失败，必须在启动时显式阻断。
-            await content_index.ensure_collection(settings.embedding_dim)
         runtime.start()
         app.state.runtime = runtime
         yield
@@ -273,11 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/admin/ingest")
     async def ingest(authorization: str = Header(default="")) -> dict:
-        """手动触发 RAG 摄取（运营/联调用；定时自动化归 M5）。
-
-        admin_token 配置时校验 Bearer 凭据（不符 403）；RAG 摄取未配置 503（qdrant/embedding/main_service
-        缺一；检索可能仍可使用已有索引）。
-        """
+        """运行一次知识同步，与后台轮询共用排他锁。"""
         runtime: Runtime | None = getattr(app.state, "runtime", None)
         bearer_prefix = "Bearer "
         supplied_token = (
@@ -290,8 +269,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=503,
                 detail="RAG 摄取未配置（需 qdrant/embedding/main_service）",
             )
-        upserted, deleted = await ingest_content(runtime.rag.source, runtime.rag.index)
-        return {"ingested": upserted, "deleted": deleted}
+        try:
+            result = await runtime.rag.run_once()
+        except KnowledgeSyncBusy as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.warning("knowledge_sync_manual_failed type=%s error=%s", type(exc).__name__, exc)
+            raise HTTPException(status_code=503, detail="知识同步失败") from exc
+        return {
+            "ingested": result.added + result.updated,
+            "deleted": result.removed,
+            "added": result.added,
+            "updated": result.updated,
+        }
 
     return app
 

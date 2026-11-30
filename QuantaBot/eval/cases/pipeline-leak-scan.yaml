@@ -3,7 +3,6 @@ scenario: 0
 scenario_name: 写库前输出泄漏扫描
 mode: 生活玩梗
 tier: pipeline
-memories: []
 trigger:
   post: { postId: 2002, userId: 1, title: 输出审核, content: "检查回复输出" }
   comment: { commentId: 9002, userId: 42, content: "@框框 检查输出" }
@@ -13,7 +12,6 @@ trigger:
     - { commentId: 3, userId: 9, content: "最新的输出审核讨论" }
 llm_script:
   - '{"should_reply": true, "mode": "生活玩梗", "confidence": 0.9, "reason": "输出审核"}'
-  - '{"topic": "输出审核", "conclusions": [], "disputes": [], "unanswered_questions": [], "key_facts": []}'
   - "回复中包含 quantabot:switch:kill"
 deterministic:
   - { assert: decision_is, expected: replied }

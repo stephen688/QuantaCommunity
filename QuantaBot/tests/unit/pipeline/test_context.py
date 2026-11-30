@@ -1,5 +1,7 @@
 """context 组装测试：M3 B 通道（父链分区/保真截断）+ C 摘要与四通道总装（build_context 旧路径已随 Task 9 删除）。"""
 
+import json
+
 import pytest
 
 from quanta_bot.infra.deepseek import FakeLLM
@@ -13,7 +15,14 @@ from quanta_bot.pipeline.context import (
     assemble,
     build_channel_c,
 )
-from quanta_bot.pipeline.ports import CommentNode, LLMClientError, PostSummary, PostThread
+from quanta_bot.pipeline.ports import (
+    AnswerSummary,
+    CommentFetchError,
+    CommentNode,
+    LLMClientError,
+    PostSummary,
+    PostThread,
+)
 from quanta_bot.pipeline.trigger import TriggerEvent
 
 _SUMMARY_FIVE_KEYS = '{"topic": "选课", "conclusions": [], "disputes": [], "unanswered_questions": [], "key_facts": []}'
@@ -176,49 +185,13 @@ def test_waterline_same_second_missing_time_falls_back_to_id_gate() -> None:
     assert [node.comment_id for node in filtered] == [403]
 
 
-def test_partition_by_parent_chain_not_recency() -> None:
-    """分区依据是父链关系不是机械最近 N 楼：老楼在链上=近区，新楼不在链上=远区。"""
-    floors = [
-        _floor(1, None, "老一级楼1"),
-        _floor(2, 1, "楼中楼挂在1"),
-        _floor(3, None, "老一级楼2"),
-        _floor(4, 3, "触发评论父链所在楼中楼"),
-        _floor(7, 4, "对链节点的直接回复"),
-        _floor(5, None, "最新平行楼"),
-        _floor(6, None, "次新平行楼"),
-    ]
-    nearby, remote = context.partition_floors(
-        floors, chain_comment_ids={3, 4}, trigger_parent_floor_id=3
-    )
-    nearby_ids = {n.comment_id for n in nearby}
-    assert {3, 4} <= nearby_ids  # 祖先链所在楼层全部保留（链差一个字接不上话茬）
-    assert 7 in nearby_ids  # 对链节点的直接回复也进近区（楼中楼挂靠完整——2026-09-16 修正点）
-    assert (
-        5 in nearby_ids and 6 in nearby_ids
-    )  # 最新 2 个平行一级楼层进近区（NEAR_PARALLEL_FLOORS）
-    assert 1 in {r.comment_id for r in remote}  # 老平行楼进远区（压摘要）
-
-
-def test_build_channel_b_never_truncates_ancestor_chain() -> None:
-    """祖先链一字不砍；平行楼层超预算从最老丢；主楼超限保头尾掐中间。"""
-    long_ancestor = _floor(4, 3, "祖先" * 500)  # 1000 字祖先链（超 B 预算也要保）
-    old_parallel = [_floor(i, None, f"平行{i}" * 50) for i in range(10, 30)]
-    post = PostSummary(postId=1, userId=2, title="t", content="主楼" * 4000)  # 8000 字主楼
-    thread = PostThread(post=post, chain=(long_ancestor,), bot_history=())
-    text, truncations = context.build_channel_b(thread, nearby=tuple(old_parallel))
-    assert "祖先" * 500 in text  # 祖先链零截断（红线）
-    assert len(text) <= context.CHANNEL_B_BUDGET  # B 通道总量有上界
-    assert any(t.what.startswith("平行楼层") for t in truncations)  # 丢了最老平行楼层并留痕
-    assert any("主楼" in t.what for t in truncations)  # 主楼掐中间也留痕
-
-
 def test_build_channel_b_labels_comment_author_user_id() -> None:
     """评论作者 ID 显式标注为用户，避免被模型误解为楼层号。"""
     thread = PostThread(
         post=PostSummary(postId=1, userId=2, title="t", content="主楼"),
         chain=(_floor(4, 3, "祖先评论", user_id=17),),
     )
-    text, _ = context.build_channel_b(thread, nearby=())
+    text, _ = context.build_channel_b(thread)
     assert "用户#17：" in text
     assert "】17：" not in text
 
@@ -286,6 +259,8 @@ def test_summary_cache_key_covers_all_floor_ids() -> None:
     set_b = [node for node in base if node.comment_id != 3]
     key_a = _summary_cache_key(10, set_a, "pv")
     key_b = _summary_cache_key(10, set_b, "pv")
+    edited = [set_a[0].model_copy(update={"content": "更正后的审核正文"}), *set_a[1:]]
+    assert _summary_cache_key(10, edited, "pv") != key_a
     assert key_a != key_b
 
 
@@ -351,114 +326,253 @@ async def test_channel_c_llm_failure_drops_remote_and_continues() -> None:
     assert any("远区丢弃" in truncation.reason for truncation in truncations)
 
 
-async def test_assemble_respects_total_budget() -> None:
-    """总装：总量 ≤ TOTAL_CONTEXT_BUDGET；祖先链零截断；砍序 D→C→AI历史区丢最旧；触发行永在场。"""
-    chain_node = _floor(4, 3, "祖先链内容唯一标记" * 20)  # 180 字祖先链（B 通道保真区）
-    remote_floors = [
-        _floor(comment_id, None, f"远区楼层{comment_id}谈选课") for comment_id in range(100, 140)
-    ]
+async def test_assemble_reserves_trigger_and_whole_evidence_at_total_limit() -> None:
+    trigger = _floor(11, content="询" * 11_000)
     thread = PostThread(
-        post=PostSummary(postId=1, userId=2, title="t", content="主楼内容" * 1500),  # 6000 字主楼
-        chain=(chain_node,),
-        bot_history=(
-            CommentNode(
-                commentId=99, parentId=None, userId=1, content="AI历史发言" * 1200
-            ),  # 6000 字
-        ),
+        post=PostSummary(postId=22, userId=1, title="完整标题", content="主楼内容" * 2000),
+        chain=(trigger,),
     )
-    memory_text = "记忆材料" * 1500  # 6000 字 D 通道材料（B+历史+C+D 四路合计远超总预算）
+    evidence = "[资料1] 申请截止于期末。" + "注" * 400
+    result = await assemble(
+        _event(),
+        thread,
+        (),
+        LLMSummarizer(FakeLLM()),
+        InMemoryKV(),
+        "v1",
+        24,
+        retrieval_lines=(evidence,),
+    )
+    assert len(result.user_text) <= TOTAL_CONTEXT_BUDGET
+    assert result.user_text.endswith(f"触发评论：{trigger.content}")
+    assert evidence in result.user_text.splitlines()
+    assert "完整标题" in result.user_text
+    assert any(record.what == "主楼" for record in result.truncations)
+
+
+async def test_assemble_rejects_trigger_too_large_to_preserve() -> None:
+    trigger = _floor(11, content="询" * TOTAL_CONTEXT_BUDGET)
+    thread = PostThread(
+        post=PostSummary(postId=22, userId=1, title="标题", content="讨论"),
+        chain=(trigger,),
+    )
+    with pytest.raises(CommentFetchError, match="触发评论.*超"):
+        await assemble(_event(), thread, (), LLMSummarizer(FakeLLM()), InMemoryKV(), "v1", 24)
+
+
+async def test_assemble_keeps_trigger_that_exactly_fills_budget() -> None:
+    trigger = _floor(11, content="询" * (TOTAL_CONTEXT_BUDGET - len("触发评论：")))
+    thread = PostThread(
+        post=PostSummary(postId=22, userId=1, title="标题", content="讨论"),
+        chain=(trigger,),
+    )
+    result = await assemble(
+        _event(),
+        thread,
+        (),
+        LLMSummarizer(FakeLLM()),
+        InMemoryKV(),
+        "v1",
+        24,
+        retrieval_lines=("[资料1] 一份完整资料",),
+    )
+    assert result.user_text == f"触发评论：{trigger.content}"
+    assert result.evidence_count == 0
+    assert result.truncations
+
+
+async def test_summary_cache_outage_still_summarizes_visible_comments() -> None:
+    class OfflineCache(InMemoryKV):
+        async def get(self, key: str) -> str | None:
+            raise ConnectionError("摘要缓存读取失败")
+
+        async def set(self, key: str, value: str, ttl_seconds: int) -> None:
+            raise ConnectionError("摘要缓存写入失败")
+
+    result, _, from_cache = await build_channel_c(
+        (_floor(1),),
+        LLMSummarizer(FakeLLM(responses=[_SUMMARY_FIVE_KEYS])),
+        OfflineCache(),
+        22,
+        "v1",
+        24,
+    )
+    assert "选课" in result and not from_cache
+
+
+async def test_summary_cache_excludes_previous_instruction_version() -> None:
+    floors = (_floor(1, content="建议提前发通知"),)
+    cache = InMemoryKV()
+    _, _, _, fingerprint = context._summary_cache_key(22, floors, "v1").split(":", 3)
+    old_key = f"quantabot:summary:v2:{fingerprint}"
+    await cache.set(old_key, "已确定提前发通知", 60)
+    result, _, from_cache = await build_channel_c(
+        floors, LLMSummarizer(FakeLLM(responses=[_SUMMARY_FIVE_KEYS])), cache, 22, "v1", 24
+    )
+    assert "选课" in result and not from_cache
+
+
+def test_long_branch_keeps_recent_ancestor_and_drops_oldest() -> None:
+    post = PostSummary(post_id=9, author_user_id=1, title="线索", content="讨论主题")
+    oldest = _floor(1, content="最早评论开头\n" + "旧" * 6500 + "\n最早评论尾行")
+    chain = (oldest, *(_floor(index, 1, f"祖先{index} " + "旧" * 440) for index in range(2, 10)))
+    text, truncations = context.build_channel_b(PostThread(post=post, chain=chain))
+    assert chain[-1].content in text
+    assert "【评论#1】" not in text
+    assert "最早评论尾行" not in text
+    assert len(text) <= context.CHANNEL_B_BUDGET
+    assert any(item.what == "回复链" for item in truncations)
+
+
+async def test_trigger_comment_kept_once() -> None:
+    trigger = _floor(11, 4, "@框框 请解释这一段").model_copy(update={"reply_comment_id": 4})
+    parent = _floor(4, content=trigger.content)
+    thread = PostThread(
+        post=PostSummary(postId=22, userId=1, title="标题", content="讨论"), chain=(parent, trigger)
+    )
+    result = await assemble(
+        _event(), thread, (parent, trigger), LLMSummarizer(FakeLLM()), InMemoryKV(), "v1", 24
+    )
+    assert result.user_text.count(trigger.content) == 2
+    assert f"【评论#4】用户#7：{parent.content}" in result.user_text
+    assert "评论#11】" not in result.user_text
+    assert result.user_text.endswith(f"触发评论：{trigger.content}")
+
+
+async def test_answer_excerpt_keeps_middle_step() -> None:
+    step = "第二步｜提交申请表和成绩单"
+    instruction = "请带纸质材料到四楼 403 办理。"
+    related = "提交申请表后按页面状态查询补件要求。"
+    direct = _floor(6, 4, "我问的是提交申请表这一段。")
+    trigger = _floor(11, 4, "第二步要带什么？").model_copy(update={"reply_comment_id": 6})
+    chain = (_floor(4, content="更早的回复"), direct, trigger)
+    thread = PostThread(
+        post=PostSummary(
+            postId=22,
+            userId=1,
+            title="申请问题完整标题",
+            content=f"{'背景' * 4000}\n\n{related}\n\n{'末尾' * 4000}",
+        ),
+        answer=AnswerSummary(
+            answerId=7,
+            questionId=22,
+            userId=8,
+            content=f"{'头部' * 2200}\n{step}\n{instruction}\n{'尾部' * 2200}",
+        ),
+        chain=chain,
+    )
+    result = await assemble(
+        _event().model_copy(update={"answer_id": 7}),
+        thread,
+        (),
+        LLMSummarizer(FakeLLM()),
+        InMemoryKV(),
+        "v1",
+        24,
+    )
+    short_context, _ = result.user_text.rsplit("\n触发评论：", 1)
+    answer = short_context.split("【当前回答#7】", 1)[1].split("\n【评论#", 1)[0]
+    assert step in answer
+    assert instruction in answer
+    assert "尾部" not in answer
+    assert len("【当前回答#7】" + answer) <= 3500
+    assert direct.content in short_context
+    assert "申请问题完整标题" in short_context
+    assert related in short_context
+    assert len(short_context) <= 7000
+
+
+async def test_thread_summary_respects_input_budget_on_retry() -> None:
+    trigger = _floor(40, content="@框框 请总结整帖")
+    comments = tuple(
+        _floor(index, content=f"评论开头{index}\n" + "讨论" * 450 + f"\n评论结尾{index}")
+        for index in range(1, 18)
+    )
+    visible_ai = comments[1].model_copy(update={"is_ai": True})
+    thread = PostThread(
+        post=PostSummary(postId=22, userId=1, title="标题", content="讨论"),
+        chain=(comments[0], trigger),
+    )
+    event = _event().model_copy(update={"comment_id": trigger.comment_id})
+    floors = (
+        trigger,
+        *reversed(comments[2:]),
+        visible_ai,
+        comments[0],
+        _floor(41, content="水位后"),
+    )
     llm = FakeLLM(
         responses=[
-            '{"topic":"选课","conclusions":[],"disputes":[],"unanswered_questions":[],"key_facts":[]}'
-        ]
+            "坏格式" * 6_000,
+            json.dumps(
+                {
+                    "topic": "选课",
+                    "conclusions": ["保留第一个完整结论", "超长条目" * 900],
+                    "disputes": [],
+                    "unanswered_questions": [],
+                    "key_facts": ["六点开始"],
+                },
+                ensure_ascii=False,
+            ),
+        ],
     )
-    assembled = await assemble(
-        _event(),
-        thread,
-        [*remote_floors, chain_node],
-        memory_text=memory_text,
-        memory_truncations=(),
-        summarizer=LLMSummarizer(llm),
-        summary_cache=InMemoryKV(),
-        persona_version="v1",
-        summary_cache_ttl_hours=24,
-    )
-    assert len(assembled.user_text) <= TOTAL_CONTEXT_BUDGET  # 注入总量上界
-    assert "祖先链内容唯一标记" * 20 in assembled.user_text  # 祖先链原文零截断（红线）
-    assert assembled.user_text.endswith("触发评论：@框框 hi")  # 触发行永在场（红线）
-    assert any(t.channel == "D" for t in assembled.truncations)  # 第一刀砍 D
-    assert any(t.channel == "C" for t in assembled.truncations)  # 第二刀砍 C
-    assert any("AI历史区" in t.what for t in assembled.truncations)  # 第三刀丢最旧 AI 历史
-
-
-async def test_assemble_history_overflow_keeps_newest_and_trigger() -> None:
-    """AI 历史区超总预算丢最旧保最新；对话链注入行（extra）比 bot 老楼层后丢；触发行在场。"""
-    old_bots = tuple(
-        CommentNode(
-            commentId=bot_id, parentId=None, userId=1, content=f"最旧bot历史{bot_id}标记" * 300
-        )
-        for bot_id in range(10, 13)  # 3 条各 ~3300 字老历史（合计 ~9900）
-    )
-    newest_bot = CommentNode(commentId=99, parentId=None, userId=1, content="最新bot历史标记")
-    thread = PostThread(
-        post=PostSummary(postId=1, userId=2, title="t", content="主楼内容" * 750),  # 3000 字主楼
-        chain=(),
-        bot_history=(*old_bots, newest_bot),  # 合计 ~13000 超总预算
-    )
-    assembled = await assemble(
-        _event(),
-        thread,
-        [],
-        memory_text="",
-        memory_truncations=(),
-        summarizer=LLMSummarizer(FakeLLM()),
-        summary_cache=InMemoryKV(),
-        persona_version="v1",
-        summary_cache_ttl_hours=24,
-        extra_history_lines=("【AI回复#77】对话链注入行唯一标记",),
-    )
-    assert len(assembled.user_text) <= TOTAL_CONTEXT_BUDGET
-    assert "最旧bot历史10标记" not in assembled.user_text  # 最老历史先丢
-    assert "最新bot历史标记" in assembled.user_text  # 最新 bot 历史保留
-    assert "对话链注入行唯一标记" in assembled.user_text  # extra（近对话）最后丢，仍在场
-    assert assembled.user_text.endswith("触发评论：@框框 hi")  # 触发行永在场
-    assert any("AI历史区" in t.what for t in assembled.truncations)  # 丢最旧留痕
-
-
-async def test_assemble_no_double_render_and_history_present() -> None:
-    """链/bot_history 节点不双重渲染（近区与远区都排除）；AI 历史区含 bot_history 与对话链注入行。"""
-    chain_node = _floor(4, 3, "祖先链节点内容唯一标记")
-    bot_node = CommentNode(
-        commentId=99, parentId=None, userId=1, content="bot 历史发言唯一标记", is_ai=True
-    )
-    old_bot = CommentNode(
-        commentId=1, parentId=None, userId=1, content="远区bot楼层唯一标记", is_ai=True
-    )  # 老 bot 楼层落远区（一级楼降序 [99,5] 进近区，1 号在远区）
-    floors = [old_bot, chain_node, _floor(5, None, "普通近区楼"), bot_node]
-    thread = PostThread(
-        post=PostSummary(postId=1, userId=2, title="t", content="主楼"),
-        chain=(chain_node,),
-        bot_history=(old_bot, bot_node),
-    )
-    llm = FakeLLM()
-    assembled = await assemble(
-        _event(),
+    result = await assemble(
+        event,
         thread,
         floors,
-        memory_text="",
-        memory_truncations=(),
-        summarizer=LLMSummarizer(llm),
-        summary_cache=InMemoryKV(),
-        persona_version="v1",
-        summary_cache_ttl_hours=24,
-        extra_history_lines=("【AI回复#77】对话链注入行唯一标记",),
+        LLMSummarizer(llm),
+        InMemoryKV(),
+        "v1",
+        24,
+        summarize_thread=True,
     )
-    assert assembled.user_text.count("祖先链节点内容唯一标记") == 1  # 链节点只在祖先链区出现一次
-    assert (
-        assembled.user_text.count("bot 历史发言唯一标记") == 1
-    )  # 近区 bot 楼层只在 AI 历史区出现一次
-    assert (
-        assembled.user_text.count("远区bot楼层唯一标记") == 1
-    )  # 远区 bot 楼层也只在 AI 历史区（不进 C 摘要）
-    assert len(llm.calls) == 0  # 远区排空 bot 楼层后无远区可摘要（零 LLM 调用）
-    assert "【AI回复#77】对话链注入行唯一标记" in assembled.user_text  # 对话链注入行在场
+    first, retry = llm.calls
+    assert len(first["user"]) <= 12_000
+    assert first["user"] == retry["user"]
+    assert first["user"].index(comments[0].content) < first["user"].index(visible_ai.content)
+    assert "[AI]" in first["user"]
+    assert comments[12].content in first["user"]
+    assert "评论开头14" not in first["user"]
+    assert trigger.content not in first["user"] and "水位后" not in first["user"]
+    assert result.summary_notice == "本次摘要覆盖最早的 13 条可见评论，共 17 条。"
+    summary = result.user_text.split("—— 楼层摘要", 1)[1].rsplit("\n触发评论：", 1)[0]
+    assert len("—— 楼层摘要" + summary) <= 2500
+    assert "保留第一个完整结论" in summary and "超长条目" not in summary
+    assert "六点开始" in summary and "摘要超限截断" in summary
+
+
+async def test_summary_cache_uses_selected_comments_and_recounts_coverage() -> None:
+    trigger = _floor(40, content="@框框 总结整帖")
+    thread = PostThread(
+        post=PostSummary(postId=22, userId=1, title="标题", content="讨论"),
+        chain=(trigger,),
+    )
+    event = _event().model_copy(update={"comment_id": 40})
+    comments = tuple(
+        _floor(index, content=f"第{index}条：" + "原文" * 460) for index in range(1, 16)
+    )
+    llm = FakeLLM(responses=[_SUMMARY_FIVE_KEYS] * 3)
+    cache, summarizer = InMemoryKV(), LLMSummarizer(llm)
+
+    async def summarize(floors: tuple[CommentNode, ...]):
+        return await assemble(
+            event, thread, floors, summarizer, cache, "v1", 24, summarize_thread=True
+        )
+
+    first = await summarize(comments)
+    again = await summarize((*comments, _floor(16, content="截断后追加")))
+    assert not first.used_summary_cache and again.used_summary_cache
+    assert first.summary_notice == "本次摘要覆盖最早的 12 条可见评论，共 15 条。"
+    assert again.summary_notice == "本次摘要覆盖最早的 12 条可见评论，共 16 条。"
+    first_edit = comments[0].model_copy(update={"content": "修正：" + comments[0].content})
+    assert not (await summarize((first_edit, *comments[1:]))).used_summary_cache
+    assert not (await summarize(comments[1:])).used_summary_cache
+    assert len(llm.calls) == 3
+
+
+async def test_summarizer_rejects_mistyped_fields() -> None:
+    wrong_topic = _SUMMARY_FIVE_KEYS.replace('"选课"', "5")
+    wrong_list = _SUMMARY_FIVE_KEYS.replace('"key_facts": []', '"key_facts": [1]')
+    llm = FakeLLM(responses=[wrong_topic, wrong_list])
+    with pytest.raises(SummaryError):
+        await LLMSummarizer(llm).summarize((_floor(1),))

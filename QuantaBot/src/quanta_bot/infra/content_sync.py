@@ -8,12 +8,32 @@
       bot 侧 M3 只消费同步接口；定时摄取不在 M3（手动端点触发，自动化归 M5）。
 """
 
+import asyncio
+import logging
+import time
 from collections.abc import Sequence
-from typing import Literal, Protocol
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from quanta_bot.infra.main_service import MainServiceClient
+from quanta_bot.pipeline.ports import KnowledgeCandidate, KnowledgeDocument, KnowledgeKind
+
+if TYPE_CHECKING:
+    from quanta_bot.infra.qdrant_content import QdrantContentIndex
+
+logger = logging.getLogger(__name__)
+
+
+class KnowledgePage(BaseModel):
+    items: list[KnowledgeDocument]
+    next_after_id: int = Field(alias="nextAfterId", ge=0)
+    has_more: bool = Field(alias="hasMore")
+
+
+_KNOWLEDGE_DOCUMENTS = TypeAdapter(tuple[KnowledgeDocument, ...])
 
 
 class SyncDoc(BaseModel):
@@ -85,6 +105,39 @@ class ContentSyncClient:
         items = data.get("items", data.get("list", [])) if isinstance(data, dict) else []
         has_more = bool(data.get("hasMore", False)) if isinstance(data, dict) else False
         return [SyncDoc.model_validate(item) for item in items], has_more
+
+    async def fetch_knowledge(
+        self, kind: KnowledgeKind, after_id: int, page_size: int = 200
+    ) -> KnowledgePage:
+        data = await self._main_service.get_json(
+            "/bot/content/knowledge",
+            params={"kind": kind, "afterId": after_id, "pageSize": page_size},
+        )
+        page = KnowledgePage.model_validate(data)
+        last_id = after_id
+        for doc in page.items:
+            if doc.doc_kind != kind or doc.source_id <= last_id:
+                raise ValueError(f"知识清单来源类型或游标非法：{kind} afterId={after_id}")
+            last_id = doc.source_id
+        if (
+            page.next_after_id != last_id
+            or page.has_more
+            and not page.items
+            or len(page.items) > page_size
+        ):
+            raise ValueError(f"知识清单分页响应非法：{kind} afterId={after_id}")
+        return page
+
+    async def resolve_knowledge(
+        self, candidates: Sequence[KnowledgeCandidate]
+    ) -> tuple[KnowledgeDocument, ...]:
+        if not candidates:
+            return ()
+        data = await self._main_service.post_json(
+            "/bot/content/knowledge/resolve",
+            {"sources": [{"docKind": doc.doc_kind, "docId": doc.doc_id} for doc in candidates]},
+        )
+        return _KNOWLEDGE_DOCUMENTS.validate_python(data)
 
 
 class FakeContentSource:
@@ -189,3 +242,91 @@ async def ingest_content(source: ContentSource, index: ContentIndex) -> tuple[in
     deleted = await index.delete_docs(documents_to_delete) if documents_to_delete else 0
     upserted = await index.upsert_docs(active_documents) if active_documents else 0
     return upserted, deleted
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeSyncResult:
+    added: int
+    updated: int
+    removed: int
+
+
+class KnowledgeSyncBusy(RuntimeError):
+    pass
+
+
+class KnowledgeSyncWorker:
+    """以当前清单对账，全部页面成功后才清理缺失点。"""
+
+    def __init__(
+        self, source: ContentSyncClient, index: "QdrantContentIndex", dimension: int
+    ) -> None:
+        self._source = source
+        self._index = index
+        self._dimension = dimension
+        self._lock = asyncio.Lock()
+        self.last_success: datetime | None = None
+
+    async def run_once(self) -> KnowledgeSyncResult:
+        if self._lock.locked():
+            raise KnowledgeSyncBusy("知识同步正在进行")
+        async with self._lock:
+            started = time.monotonic()
+            await self._index.ensure_collection(self._dimension)
+            previous = await self._index.knowledge_versions()
+            seen: set[tuple[KnowledgeKind, str]] = set()
+            added = updated = 0
+            for kind in ("ANSWER", "POLICY"):
+                after_id = 0
+                while True:
+                    page = await self._source.fetch_knowledge(kind, after_id)
+                    changed = []
+                    for doc in page.items:
+                        if doc.key in seen:
+                            raise ValueError(f"知识清单出现重复来源：{doc.key}")
+                        seen.add(doc.key)
+                        if previous.get(doc.key) == doc.source_version:
+                            continue
+                        changed.append(doc)
+                        if doc.key in previous:
+                            updated += 1
+                        else:
+                            added += 1
+                    if changed:
+                        await self._index.upsert_knowledge(changed)
+                    if not page.has_more:
+                        break
+                    after_id = page.next_after_id
+            missing = previous.keys() - seen
+            if missing:
+                await self._index.delete_knowledge(missing)
+            self.last_success = datetime.now(UTC)
+            logger.info(
+                "knowledge_sync_succeeded added=%s updated=%s removed=%s durationMs=%s lastSuccess=%s",
+                added,
+                updated,
+                len(missing),
+                round((time.monotonic() - started) * 1000),
+                self.last_success.isoformat(),
+            )
+            return KnowledgeSyncResult(added, updated, len(missing))
+
+    async def retrieve_candidates(self, query: str, limit: int) -> tuple[KnowledgeCandidate, ...]:
+        if self.last_success is None:
+            return ()
+        return await self._index.retrieve_candidates(query, limit)
+
+    async def run_forever(self) -> None:
+        while True:
+            try:
+                await self.run_once()
+            except KnowledgeSyncBusy:
+                pass
+            except Exception as exc:
+                logger.warning(
+                    "knowledge_sync_failed lastSuccess=%s exceptionType=%s error=%s",
+                    self.last_success,
+                    type(exc).__name__,
+                    exc,
+                )
+            await asyncio.sleep(300)

@@ -7,6 +7,7 @@
 """
 
 from collections.abc import Sequence
+from datetime import date
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -82,6 +83,16 @@ class PostSummary(BaseModel):
     author_user_id: int = Field(alias="userId")
     title: str = ""
     content: str
+    images: tuple[str, ...] = Field(default=(), alias="images")
+
+
+class AnswerSummary(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    answer_id: int = Field(alias="answerId")
+    question_id: int = Field(alias="questionId")
+    user_id: int = Field(alias="userId")
+    content: str
 
 
 class CommentNode(BaseModel):
@@ -100,9 +111,10 @@ class CommentNode(BaseModel):
 
 
 class PostThread(BaseModel):
-    """帖子线程：主楼 + 触发评论父链（C-2①）+ bot 本帖历史（C-2③，防穿越快照数据源）。"""
+    """主帖、当前回答和触发评论的可见回复链。"""
 
     post: PostSummary
+    answer: AnswerSummary | None = None
     chain: tuple[CommentNode, ...] = ()
     bot_history: tuple[CommentNode, ...] = ()
 
@@ -111,7 +123,7 @@ class CommentTreeFetcher(Protocol):
     """评论树/帖子详情端口（C-2；不可降级依赖——真实现可用前不可上线，技术选型 §5.5①）。"""
 
     async def fetch_context(self, event: TriggerEvent) -> PostThread:
-        """拉取组装上下文所需线程（主楼+触发评论父链+bot 本帖历史）。"""
+        """拉取组装上下文所需线程（主帖、当前回答和可见回复链）。"""
         ...
 
     async def fetch_floors(self, post_id: int) -> tuple[CommentNode, ...]:
@@ -120,10 +132,16 @@ class CommentTreeFetcher(Protocol):
 
 
 class Summarizer(Protocol):
-    """远区摘要端口（M3：LLMSummarizer 实现在 pipeline/context.py，测试可注入 fake）。"""
+    """远区/深链摘要端口（M3：LLMSummarizer 实现在 pipeline/context.py，测试可注入 fake）。"""
 
     async def summarize(self, floors: Sequence[CommentNode]) -> str:
         """把远区楼层压缩为五项清单摘要（话题/结论/争执/未答提问/关键事实）。"""
+        ...
+
+    async def summarize_chain(
+        self, comments: Sequence[CommentNode], *, max_chars: int = 1_500
+    ) -> str:
+        """把同链更早上文压缩为两段式摘要（各方观点与争议 / 已确认的事实与待解决的问题）。"""
         ...
 
 
@@ -152,11 +170,12 @@ class RunTrace(BaseModel):
     error: str | None = None
     # M3 扩展（观测对质与归因；SQLite 明细不扩列——truncations 只进 Langfuse trace）
     truncations: tuple[TruncationRecord, ...] = ()  # 上下文截断留痕（通道/砍了什么/为什么）
-    memory_selected_ids: tuple[str, ...] = ()  # 一车四用精选的记忆 id
     persona_version: str | None = None  # 人格版本指纹（归因人格变更对回复的影响）
-    retrieval_degraded: bool = False  # need_retrieval 但检索未配置（场景 6 降级链路）
+    retrieval_degraded: bool = False
+    retrieval_degrade_reason: str | None = None
+    knowledge_source_ids: tuple[str, ...] = ()
     leak_hits: tuple[str, ...] = ()  # 输出泄漏扫描命中类别（写库前替换后的留痕）
-    memory_degraded: bool = False  # M5：记忆熔断 open/召回失败降级（增强通道失能留痕）
+    memory_degraded: bool = False  # 知识索引查询失败或熔断，沿用原观测字段
     cost_tier: str | None = None  # M5：本次 run 的成本档位（分档生效决策日志可查）
     light_model_used: bool = False  # M5：生成是否走了轻模型（吃紧档切换留痕）
     duration_ms: int | None = None  # 管线处理到终态的耗时
@@ -169,6 +188,55 @@ class RunTracer(Protocol):
     async def record(self, trace: RunTrace) -> None:
         """上报一条 run 轨迹（不抛异常是本端口的硬契约）。"""
         ...
+
+
+KnowledgeKind = Literal["ANSWER", "POLICY"]
+
+
+class KnowledgeCandidate(BaseModel):
+    """Only the source identity and indexed version cross the search boundary."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    doc_kind: KnowledgeKind = Field(alias="docKind")
+    doc_id: str = Field(alias="docId", min_length=1, max_length=64)
+    source_version: str = Field(alias="sourceVersion", min_length=1)
+
+    @property
+    def key(self) -> tuple[KnowledgeKind, str]:
+        return self.doc_kind, self.doc_id
+
+
+class KnowledgeDocument(KnowledgeCandidate):
+    """Current source document from the main service."""
+
+    source_id: int = Field(default=0, alias="sourceId")
+    content_id: int | None = Field(default=None, alias="contentId")
+    answer_id: int | None = Field(default=None, alias="answerId")
+    title: str
+    content: str
+    question_content: str | None = Field(default=None, alias="questionContent")
+    create_time: str | None = Field(default=None, alias="createTime")
+    update_time: str | None = Field(default=None, alias="updateTime")
+    valid_from: date | None = Field(default=None, alias="validFrom")
+    valid_until: date | None = Field(default=None, alias="validUntil")
+    scope: str | None = None
+    source_url: str | None = Field(default=None, alias="sourceUrl")
+
+
+class KnowledgeRetriever(Protocol):
+    async def retrieve_candidates(
+        self,
+        query: str,
+        limit: int,
+    ) -> tuple[KnowledgeCandidate, ...]: ...
+
+
+class KnowledgeResolver(Protocol):
+    async def resolve_knowledge(
+        self,
+        candidates: Sequence[KnowledgeCandidate],
+    ) -> tuple[KnowledgeDocument, ...]: ...
 
 
 class RetrievedFragment(BaseModel):

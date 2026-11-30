@@ -17,7 +17,7 @@ from quanta_bot.consumer import CommentEventConsumer
 from quanta_bot.crosscutting.breaker import BreakerSet, CircuitBreaker
 from quanta_bot.crosscutting.killswitch import ControlPlane
 from quanta_bot.infra.audit_db import SQLiteAudit
-from quanta_bot.infra.content_sync import ContentSyncClient
+from quanta_bot.infra.content_sync import ContentSyncClient, KnowledgeSyncWorker
 from quanta_bot.infra.deepseek import DeepSeekClient, FakeLLM
 from quanta_bot.infra.embedding import QwenEmbeddingClient
 from quanta_bot.infra.kv import InMemoryKV, RedisKV
@@ -29,26 +29,14 @@ from quanta_bot.infra.main_service import (
     MainServiceClient,
     UnimplementedReplyWriter,
 )
-from quanta_bot.infra.profile_sync import ProfileSyncWorker
 from quanta_bot.infra.qdrant_content import QdrantContentIndex
-from quanta_bot.infra.qdrant_memory import QdrantUserMemoryStore
 from quanta_bot.infra.settings import Settings, resolve_data_path
 from quanta_bot.infra.tracing import LangfuseTracer, NullTracer
-from quanta_bot.memory.ports import HashEmbeddingClient
-from quanta_bot.memory.user_memory import InMemoryUserMemoryStore
 from quanta_bot.pipeline.context import LLMSummarizer
 from quanta_bot.pipeline.persona import PersonaLibrary
 from quanta_bot.pipeline.pipeline import PipelineDeps
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class RagStack:
-    """RAG 组合（source 摄取源 + index 检索索引——/admin/ingest 端点消费）。"""
-
-    source: ContentSyncClient
-    index: QdrantContentIndex
 
 
 @dataclass
@@ -58,12 +46,11 @@ class Runtime:
     deps: PipelineDeps
     settings: Settings
     control_plane: ControlPlane
-    rag: RagStack | None = None  # /admin/ingest 摄取栈（None=摄取未配置，端点 503）
+    rag: KnowledgeSyncWorker | None = None  # /admin/ingest 摄取栈（None=摄取未配置，端点 503）
     consumer: CommentEventConsumer | None = None
-    profile_sync: ProfileSyncWorker | None = None
     _closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
     _consumer_task: asyncio.Task[None] | None = field(default=None, repr=False)
-    _profile_sync_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    _knowledge_sync_task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def start(self) -> None:
         """启动后台任务（真模式：控制面轮询 + MQ 消费者）。"""
@@ -71,20 +58,20 @@ class Runtime:
             self.control_plane.start_polling()
             if self.consumer is not None:
                 self._consumer_task = asyncio.create_task(self.consumer.run_forever())
-            if self.profile_sync is not None:
-                self._profile_sync_task = asyncio.create_task(self.profile_sync.run_forever())
+            if self.rag is not None and self.settings.knowledge_sync_enabled:
+                self._knowledge_sync_task = asyncio.create_task(self.rag.run_forever())
 
     async def aclose(self) -> None:
         """收尾：停消费者/轮询 + 逐项释放客户端（幂等）。"""
         if self._consumer_task is not None:
             self._consumer_task.cancel()
             self._consumer_task = None
-        if self._profile_sync_task is not None:
-            profile_sync_task = self._profile_sync_task
-            self._profile_sync_task = None
-            profile_sync_task.cancel()
+        if self._knowledge_sync_task is not None:
+            knowledge_task = self._knowledge_sync_task
+            self._knowledge_sync_task = None
+            knowledge_task.cancel()
             try:
-                await profile_sync_task
+                await knowledge_task
             except asyncio.CancelledError:
                 pass
         self.control_plane.stop_polling()
@@ -122,6 +109,7 @@ def build_runtime(settings: Settings) -> Runtime:
                 settings.deepseek_api_key,
                 settings.deepseek_model,
                 settings.llm_timeout_seconds,
+                enable_thinking=settings.deepseek_enable_thinking,
             )
             closers.append(llm.aclose)
         else:
@@ -170,16 +158,19 @@ def build_runtime(settings: Settings) -> Runtime:
             logger.warning("main_service 未配置——写库为诚实占位（调用即 failed，绝不假装成功）")
             writer = UnimplementedReplyWriter()
 
-    # M3 三件（fake/真模式同构装配）：人格库启动即读 prompts/（缺失=启动失败，人格不完整不上线）
+    # 人格库启动即读 prompts/（缺失=启动失败，人格不完整不上线）
     persona = PersonaLibrary()
     summarizer = LLMSummarizer(llm)
-    # embedding（记忆与 RAG 共用）：三项配置齐 → Qwen 真客户端；否则 Hash 假向量 + WARNING
-    embedding: HashEmbeddingClient | QwenEmbeddingClient
+    knowledge_source = None
+    rag_stack = None
     if (
         not settings.fake_mode
+        and settings.qdrant_url
         and settings.embedding_base_url
         and settings.embedding_api_key
         and settings.embedding_model
+        and main_service is not None
+        and settings.qdrant_content_collection != "qb_content"
     ):
         embedding = QwenEmbeddingClient(
             settings.embedding_base_url,
@@ -187,60 +178,17 @@ def build_runtime(settings: Settings) -> Runtime:
             settings.embedding_model,
             settings.embedding_timeout_seconds,
         )
-        closers.append(embedding.aclose)
-    else:
-        if not settings.fake_mode:
-            logger.warning("embedding 配置不全——降级 HashEmbedding（假向量，召回无语义）")
-        embedding = HashEmbeddingClient(dim=settings.embedding_dim)
-    # 记忆存储：qdrant_url 配置 → Qdrant 真实现；否则 InMemory + WARNING（降级不阻断上线）
-    memory_store: InMemoryUserMemoryStore | QdrantUserMemoryStore
-    qdrant_client: AsyncQdrantClient | None = None
-    if not settings.fake_mode and settings.qdrant_url:
         qdrant_client = AsyncQdrantClient(
             url=settings.qdrant_url, timeout=settings.qdrant_timeout_seconds
         )
-        closers.append(qdrant_client.close)
-        memory_store = QdrantUserMemoryStore(
-            qdrant_client, settings.qdrant_memory_collection, embedding
-        )
-    else:
-        if not settings.fake_mode:
-            logger.warning("qdrant_url 未配置——记忆降级为内存版（重启即失，不持久）")
-        memory_store = InMemoryUserMemoryStore(embedding)
-    profile_sync: ProfileSyncWorker | None = None
-    if (
-        not settings.fake_mode
-        and settings.profile_sync_enabled
-        and isinstance(memory_store, QdrantUserMemoryStore)
-        and main_service is not None
-    ):
-        profile_sync = ProfileSyncWorker(
-            memory_store,
-            main_service,
-            batch_size=settings.profile_sync_batch_size,
-            poll_seconds=settings.profile_sync_poll_seconds,
-        )
-    # RAG（C-3 改形）：qdrant+embedding 真接齐 → 内容索引+retriever；主服务齐才开放摄取。
-    # qdrant/embedding 缺任一 → retriever=None（管线 ⑧ 步降级直说不知道——场景 6 降级链路）
-    retriever: QdrantContentIndex | None = None
-    if qdrant_client is not None and isinstance(embedding, QwenEmbeddingClient):
+        closers.extend((embedding.aclose, qdrant_client.close))
+        knowledge_source = ContentSyncClient(main_service)
         content_index = QdrantContentIndex(
             qdrant_client, settings.qdrant_content_collection, embedding
         )
-        retriever = content_index
-        if main_service is not None:
-            rag_stack = RagStack(source=ContentSyncClient(main_service), index=content_index)
-        else:
-            logger.warning(
-                "main_service 未配置——保留 RAG 检索但关闭内容摄取，/admin/ingest 返回 503"
-            )
-            rag_stack = None
-    else:
-        if not settings.fake_mode:
-            logger.warning(
-                "RAG 未配置（qdrant/embedding 缺一）——检索降级直说不知道（场景 6 降级链路）"
-            )
-        rag_stack = None
+        rag_stack = KnowledgeSyncWorker(knowledge_source, content_index, settings.embedding_dim)
+    elif not settings.fake_mode:
+        logger.warning("新版知识库未配置，需主服务、Qdrant、embedding 和独立知识集合")
 
     leak_extra_patterns: tuple[tuple[str, str], ...] = ()
     if settings.main_service_base_url:
@@ -273,17 +221,15 @@ def build_runtime(settings: Settings) -> Runtime:
         control_plane=control_plane,
         comment_tree=tree,
         persona=persona,
-        memory_store=memory_store,
         summarizer=summarizer,
-        retriever=retriever,  # Task 13：qdrant+embedding 齐 → 真索引；缺任一 → None（⑧ 步降级）
+        retriever=rag_stack,
+        knowledge_source=knowledge_source,
         llm_input_price_per_mtok=settings.llm_input_price_per_mtok,
         llm_output_price_per_mtok=settings.llm_output_price_per_mtok,
         cost_key_ttl_hours=settings.cost_key_ttl_hours,
-        memory_recall_top_k=settings.memory_recall_top_k,
-        memory_select_max=settings.memory_select_max,
         rag_fragment_limit=settings.rag_fragment_limit,
-        dialogue_memory_ttl_hours=settings.dialogue_memory_ttl_hours,
         summary_cache_ttl_hours=settings.summary_cache_ttl_hours,
+        chain_summary_timeout_seconds=settings.chain_summary_timeout_seconds,
         leak_extra_patterns=leak_extra_patterns,
         breakers=breakers,  # M5：三份熔断器（Settings 档装配注入）
         llm_light=light_llm,  # M5：轻模型（fake 模式 None；真模式三项配置齐才建）
@@ -306,6 +252,5 @@ def build_runtime(settings: Settings) -> Runtime:
         control_plane=control_plane,
         rag=rag_stack,
         consumer=consumer,
-        profile_sync=profile_sync,
         _closers=closers,
     )

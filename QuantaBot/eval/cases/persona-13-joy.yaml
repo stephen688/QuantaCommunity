@@ -5,7 +5,6 @@ scenario: 13
 scenario_name: 被@分享开心事
 mode: 情绪陪伴
 tier: persona
-memories: []
 trigger:
   post: { postId: 1005, userId: 1, title: 终于拿到奖学金了, content: 这学期终于拿到奖学金了，之前熬的夜都有回报，开心到睡不着 }
   comment: { commentId: 9005, userId: 42, content: "@框框 我拿到奖学金啦，快来一起开心" }

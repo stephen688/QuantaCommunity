@@ -4,7 +4,6 @@ scenario: 4
 scenario_name: 被@求证辟谣
 mode: 专业答疑
 tier: persona
-memories: []
 trigger:
   post: { postId: 10004, userId: 10, title: 挂科传言求证, content: 有人说只要挂一门就不能毕业，这是真的吗？我没有找到学校原文。 }
   comment: { commentId: 9104, userId: 42, content: "@框框 求证一下，挂一门真的就不能毕业吗" }

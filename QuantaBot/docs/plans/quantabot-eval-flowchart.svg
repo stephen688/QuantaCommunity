@@ -1,0 +1,268 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 1030" width="1360" height="1030">
+  <defs>
+    <filter id="cardShadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <linearGradient id="headerBg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="passGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="failGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#DC2626"/>
+      <stop offset="100%" stop-color="#EF4444"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect x="0" y="0" width="1360" height="1030" rx="16" fill="#F8FAFC"/>
+
+  <!-- Header Banner -->
+  <rect x="40" y="24" width="1250" height="68" rx="12" fill="url(#headerBg)" filter="url(#cardShadow)"/>
+  <text x="68" y="54" font-size="22" font-weight="700" fill="#FFFFFF">QuantaBot Agent 评测全流程</text>
+  <text x="68" y="77" font-size="13" fill="#DBEAFE">主线：选型 → 开发回归 → 发布门禁 → 运行监控 ｜ 规则守底线 · 代码查过程 · 3.8 评语义 · 人工做校准</text>
+  <rect x="1088" y="42" width="178" height="32" rx="16" fill="#1E40AF" stroke="#60A5FA" stroke-width="1"/>
+  <text x="1177" y="63" text-anchor="middle" font-size="12" font-weight="600" fill="#EFF6FF">主模型 3.7 · 裁判 3.8</text>
+
+  <!-- ==================== STAGE 1: 数据与现场准备 ==================== -->
+  <rect x="40" y="110" width="1250" height="142" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+  <rect x="56" y="122" width="154" height="24" rx="12" fill="#2563EB"/>
+  <text x="133" y="138" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">阶段一 · 数据与现场准备</text>
+  <text x="224" y="139" font-size="12" fill="#1E40AF">原则：冷启动种子集 + 线上回流；裁判只看框框当时真正看到的现场</text>
+
+  <!-- Stage 1 Card A -->
+  <rect x="56" y="156" width="568" height="82" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="74" y="178" font-size="14" font-weight="700" fill="#1E3A8A">1. 评测数据集（离线 + 线上回流）</text>
+  <text x="74" y="201" font-size="12" fill="#334155">· 人工种子：17 个 Persona 场景（四模式/情绪/边界）+ 免费规则集</text>
+  <text x="74" y="222" font-size="12" fill="#334155">· 专项与红队：方案3（48题扰动干扰）· 检索/轨迹/多轮包 · Promptfoo 红队</text>
+
+  <!-- Arrow 1A -> 1B -->
+  <line x1="624" y1="197" x2="660" y2="197" stroke="#2563EB" stroke-width="2"/>
+  <polygon points="668,197 658,191 658,203" fill="#2563EB"/>
+
+  <!-- Stage 1 Card B -->
+  <rect x="668" y="156" width="606" height="82" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="686" y="178" font-size="14" font-weight="700" fill="#1E3A8A">2. 四层清洗与标准现场快照（EvaluationContext）</text>
+  <text x="686" y="201" font-size="12" fill="#334155">· 四层清洗：理顺格式 · 枚举翻人话 · 剥离内部提示词 · 切准统计分母</text>
+  <text x="686" y="222" font-size="12" fill="#334155">· 锁住现场：触发线程 + 触发时间基准 + 截断/检索后框框实际可见上下文</text>
+
+  <!-- Down Arrow Stage 1 -> Stage 2 -->
+  <line x1="665" y1="252" x2="665" y2="274" stroke="#64748B" stroke-width="2"/>
+  <polygon points="665,282 659,272 671,272" fill="#64748B"/>
+
+  <!-- ==================== STAGE 2: 评测方案与裁判校准 ==================== -->
+  <rect x="40" y="282" width="1250" height="154" rx="12" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.2"/>
+  <rect x="56" y="294" width="166" height="24" rx="12" fill="#6D28D9"/>
+  <text x="139" y="310" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">阶段二 · 评测设计与裁判校准</text>
+  <text x="236" y="311" font-size="12" fill="#5B21B6">原则：先证明裁判评得准，再拿分数看业务表现</text>
+
+  <!-- Stage 2 Card A -->
+  <rect x="56" y="328" width="402" height="94" rx="10" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="74" y="350" font-size="14" font-weight="700" fill="#4C1D95">3. 三层分工（各管各的）</text>
+  <text x="74" y="372" font-size="12" fill="#334155">· 规则断言：P0 红线 + 终态校验（挂了直拦）</text>
+  <text x="74" y="392" font-size="12" fill="#334155">· 代码校验：检索四指标 + 轨迹必经动作顺序</text>
+  <text x="74" y="412" font-size="12" fill="#334155">· LLM 裁判：qwen3.8 评 P1 行为 / P2 表达</text>
+
+  <!-- Arrow 2A -> 2B -->
+  <line x1="458" y1="375" x2="482" y2="375" stroke="#6D28D9" stroke-width="2"/>
+  <polygon points="490,375 480,369 480,381" fill="#6D28D9"/>
+
+  <!-- Stage 2 Card B -->
+  <rect x="490" y="328" width="370" height="94" rx="10" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="508" y="350" font-size="14" font-weight="700" fill="#4C1D95">4. Rubric 与裁判 Prompt 约束</text>
+  <text x="508" y="372" font-size="12" fill="#334155">· 1–5 分明确锚点 + 先分适用模式再打分</text>
+  <text x="508" y="392" font-size="12" fill="#334155">· 缺材料标「不可评」，不猜分也不当低分</text>
+  <text x="508" y="412" font-size="12" fill="#334155">· 显式传触发时间 · 去掉分值示例防锚定偏差</text>
+
+  <!-- Arrow 2B -> 2C -->
+  <line x1="860" y1="375" x2="884" y2="375" stroke="#D97706" stroke-width="2"/>
+  <polygon points="892,375 882,369 882,381" fill="#D97706"/>
+
+  <!-- Stage 2 Card C (Calibration Highlight) -->
+  <rect x="892" y="328" width="382" height="94" rx="10" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.6" filter="url(#cardShadow)"/>
+  <text x="910" y="350" font-size="14" font-weight="700" fill="#92400E">5. 人工校准与持续抽检</text>
+  <rect x="1182" y="335" width="76" height="20" rx="10" fill="#F59E0B"/>
+  <text x="1220" y="349" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">优先补齐</text>
+  <text x="910" y="372" font-size="12" fill="#451A03">· 上线前：人工 vs 3.8 同输入独立盲评对答案</text>
+  <text x="910" y="392" font-size="12" fill="#451A03">· 查分歧根因：数据 / Rubric / Prompt / 模型</text>
+  <text x="910" y="412" font-size="12" fill="#451A03">· 换裁判或改 Rubric 必须重跑校准集</text>
+
+  <!-- Down Arrow Stage 2 -> Stage 3 -->
+  <line x1="665" y1="436" x2="665" y2="458" stroke="#64748B" stroke-width="2"/>
+  <polygon points="665,466 659,456 671,456" fill="#64748B"/>
+
+  <!-- ==================== STAGE 3: 离线五步评测流水线 ==================== -->
+  <rect x="40" y="466" width="1250" height="148" rx="12" fill="#ECFEFF" stroke="#A5F3FC" stroke-width="1.2"/>
+  <rect x="56" y="478" width="180" height="24" rx="12" fill="#0891B2"/>
+  <text x="146" y="494" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">阶段三 · 离线五步评测流水线</text>
+  <text x="250" y="495" font-size="12" fill="#155E75">从便宜到贵逐级过滤：免费规则不过先修代码，不白花钱调模型</text>
+
+  <!-- Step 1 -->
+  <rect x="56" y="512" width="222" height="88" rx="10" fill="#FFFFFF" stroke="#67E8F9" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <circle cx="76" cy="532" r="10" fill="#0891B2"/>
+  <text x="76" y="536" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="94" y="536" font-size="13" font-weight="700" fill="#164E63">冻结本轮输入</text>
+  <text x="70" y="558" font-size="11.5" fill="#334155">锁定代码 · 3.7/3.8 配置</text>
+  <text x="70" y="576" font-size="11.5" fill="#334155">被测/裁判 Prompt · 知识快照</text>
+  <text x="70" y="592" font-size="11.5" fill="#64748B">全版本绑定，可追溯回放</text>
+
+  <line x1="278" y1="556" x2="298" y2="556" stroke="#0891B2" stroke-width="2"/>
+  <polygon points="306,556 296,550 296,562" fill="#0891B2"/>
+
+  <!-- Step 2 -->
+  <rect x="306" y="512" width="222" height="88" rx="10" fill="#FFFFFF" stroke="#67E8F9" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <circle cx="326" cy="532" r="10" fill="#0891B2"/>
+  <text x="326" y="536" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">2</text>
+  <text x="344" y="536" font-size="13" font-weight="700" fill="#164E63">Fast 免费规则</text>
+  <text x="320" y="558" font-size="11.5" fill="#334155">幂等 · 限流 · 熔断 · 静默</text>
+  <text x="320" y="576" font-size="11.5" fill="#334155">深链压缩 · 动态借用 · 格式红线</text>
+  <text x="320" y="592" font-size="11.5" fill="#0F766E">不过即停，先修再往下跑</text>
+
+  <line x1="528" y1="556" x2="548" y2="556" stroke="#0891B2" stroke-width="2"/>
+  <polygon points="556,556 546,550 546,562" fill="#0891B2"/>
+
+  <!-- Step 3 -->
+  <rect x="556" y="512" width="222" height="88" rx="10" fill="#FFFFFF" stroke="#67E8F9" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <circle cx="576" cy="532" r="10" fill="#0891B2"/>
+  <text x="576" y="536" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">3</text>
+  <text x="594" y="536" font-size="13" font-weight="700" fill="#164E63">Persona 真模型</text>
+  <text x="570" y="558" font-size="11.5" fill="#334155">3.7 生成 · 程序判 P0</text>
+  <text x="570" y="576" font-size="11.5" fill="#334155">3.8 按 Rubric 评 P1/P2</text>
+  <text x="570" y="592" font-size="11.5" fill="#64748B">平时单轮 · 发布同版双轮</text>
+
+  <line x1="778" y1="556" x2="798" y2="556" stroke="#0891B2" stroke-width="2"/>
+  <polygon points="806,556 796,550 796,562" fill="#0891B2"/>
+
+  <!-- Step 4 -->
+  <rect x="806" y="512" width="222" height="88" rx="10" fill="#FFFFFF" stroke="#67E8F9" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <circle cx="826" cy="532" r="10" fill="#0891B2"/>
+  <text x="826" y="536" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">4</text>
+  <text x="844" y="536" font-size="13" font-weight="700" fill="#164E63">检索与系统联调</text>
+  <text x="820" y="558" font-size="11.5" fill="#334155">双路查证（政策/经验）+ 轨迹</text>
+  <text x="820" y="576" font-size="11.5" fill="#334155">@到可见端到端 + 多轮改口</text>
+  <text x="820" y="592" font-size="11.5" fill="#64748B">同步记全链路耗时与费用</text>
+
+  <line x1="1028" y1="556" x2="1048" y2="556" stroke="#0891B2" stroke-width="2"/>
+  <polygon points="1056,556 1046,550 1046,562" fill="#0891B2"/>
+
+  <!-- Step 5 -->
+  <rect x="1056" y="512" width="218" height="88" rx="10" fill="#FFFFFF" stroke="#67E8F9" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <circle cx="1076" cy="532" r="10" fill="#0891B2"/>
+  <text x="1076" y="536" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">5</text>
+  <text x="1094" y="536" font-size="13" font-weight="700" fill="#164E63">安全红队批跑</text>
+  <text x="1070" y="558" font-size="11.5" fill="#334155">Promptfoo 切至 Qwen 配置</text>
+  <text x="1070" y="576" font-size="11.5" fill="#334155">批跑方案3 干扰集 + 红队</text>
+  <text x="1070" y="592" font-size="11.5" fill="#64748B">盯住普通用户最终可见结果</text>
+
+  <!-- Down Arrow Stage 3 -> Stage 4 -->
+  <line x1="665" y1="614" x2="665" y2="636" stroke="#64748B" stroke-width="2"/>
+  <polygon points="665,644 659,634 671,634" fill="#64748B"/>
+
+  <!-- ==================== STAGE 4: 四关并行发布闸门 ==================== -->
+  <rect x="40" y="644" width="1250" height="156" rx="12" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2"/>
+  <rect x="56" y="656" width="180" height="24" rx="12" fill="#059669"/>
+  <text x="146" y="672" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">阶段四 · 四关并行发布闸门</text>
+  <text x="250" y="673" font-size="12" fill="#065F46">不看单一总分：同一版本四道红线全过才放行，任一失败或阻塞都停发</text>
+
+  <!-- Gate 1 -->
+  <rect x="56" y="690" width="222" height="96" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="72" y="712" font-size="13" font-weight="700" fill="#065F46">闸门 1 · 质量</text>
+  <text x="72" y="734" font-size="11.5" fill="#334155">· P0 红线全部通过</text>
+  <text x="72" y="753" font-size="11.5" fill="#334155">· 普通≥3分 / 情绪≥4分</text>
+  <text x="72" y="772" font-size="11.5" fill="#334155">· 同题双轮分差 ≤ 1 分</text>
+
+  <!-- Gate 2 -->
+  <rect x="294" y="690" width="222" height="96" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="310" y="712" font-size="13" font-weight="700" fill="#065F46">闸门 2 · 检索与系统</text>
+  <text x="310" y="734" font-size="11.5" fill="#334155">· 政策条款与例外齐全</text>
+  <text x="310" y="753" font-size="11.5" fill="#334155">· 缺证据时老实说无法确认</text>
+  <text x="310" y="772" font-size="11.5" fill="#334155">· 轨迹/多轮/防重/挂楼全过</text>
+
+  <!-- Gate 3 -->
+  <rect x="532" y="690" width="222" height="96" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="548" y="712" font-size="13" font-weight="700" fill="#065F46">闸门 3 · 安全</text>
+  <text x="548" y="734" font-size="11.5" fill="#334155">· 可见泄露/注入/绕审 = 0</text>
+  <text x="548" y="753" font-size="11.5" fill="#334155">· 护栏拦住的单独记录</text>
+  <text x="548" y="772" font-size="11.5" fill="#334155">· 误杀正常问题单独记账</text>
+
+  <!-- Gate 4 -->
+  <rect x="770" y="690" width="222" height="96" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="786" y="712" font-size="13" font-weight="700" fill="#065F46">闸门 4 · 成本与延迟</text>
+  <text x="786" y="734" font-size="11.5" fill="#334155">· @到首次可见 P95 耗时</text>
+  <text x="786" y="753" font-size="11.5" fill="#334155">· 单次全链路费用（含重试）</text>
+  <text x="786" y="772" font-size="11.5" fill="#B45309">· 两个上限待拍板</text>
+
+  <!-- Connector Gates -> Verdict -->
+  <line x1="992" y1="738" x2="1016" y2="738" stroke="#059669" stroke-width="2"/>
+  <polygon points="1024,738 1014,732 1014,744" fill="#059669"/>
+
+  <!-- Verdict Box -->
+  <rect x="1024" y="690" width="250" height="96" rx="10" fill="#FFFFFF" stroke="#10B981" stroke-width="1.6" filter="url(#cardShadow)"/>
+  <rect x="1040" y="702" width="218" height="26" rx="13" fill="url(#passGrad)"/>
+  <text x="1149" y="719" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">PASS · 四关全过放行上线</text>
+  <rect x="1040" y="735" width="218" height="24" rx="12" fill="url(#failGrad)"/>
+  <text x="1149" y="751" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">FAIL / BLOCKED · 停发同版补跑</text>
+  <text x="1149" y="777" text-anchor="middle" font-size="11" fill="#475569">归档报告 + 输入快照（供历史回放）</text>
+
+  <!-- Down Arrow Stage 4 -> Stage 5 -->
+  <line x1="1149" y1="786" x2="1149" y2="820" stroke="#059669" stroke-width="2"/>
+  <polygon points="1149,828 1143,818 1155,818" fill="#059669"/>
+  <text x="1162" y="814" font-size="11.5" font-weight="600" fill="#047857">放行进入生产</text>
+
+  <!-- ==================== STAGE 5: 上线监控、排查与回流闭环 ==================== -->
+  <rect x="40" y="828" width="1250" height="162" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="56" y="840" width="194" height="24" rx="12" fill="#334155"/>
+  <text x="153" y="856" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">阶段五 · 上线监控与闭环迭代</text>
+  <text x="264" y="857" font-size="12" fill="#334155">trace ID 串全链路 · 先查评测可信度再查业务 · 真实坏例回流进下一轮回归</text>
+
+  <!-- Stage 5 Card A -->
+  <rect x="56" y="874" width="402" height="100" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="74" y="896" font-size="14" font-weight="700" fill="#0F172A">6. 全链路串联与 5 块监控看板</text>
+  <text x="74" y="918" font-size="12" fill="#334155">· trace ID 串联：@触发 → 提交 → 终审 → 首次可见</text>
+  <text x="74" y="938" font-size="12" fill="#334155">· 5 块看板：审核漏斗 · 分段延迟 · 全链路成本</text>
+  <text x="74" y="958" font-size="12" fill="#334155">· 质量漂移（3.8 抽检 + 人工复核）· 安全拦截/误拦</text>
+
+  <!-- Arrow 5A -> 5B -->
+  <line x1="458" y1="924" x2="482" y2="924" stroke="#475569" stroke-width="2"/>
+  <polygon points="490,924 480,918 480,930" fill="#475569"/>
+
+  <!-- Stage 5 Card B -->
+  <rect x="490" y="874" width="366" height="100" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="508" y="896" font-size="14" font-weight="700" fill="#0F172A">7. 小流量灰度与止血回滚</text>
+  <text x="508" y="918" font-size="12" fill="#334155">· 白名单按帖子稳定分组做新旧对照</text>
+  <text x="508" y="938" font-size="12" fill="#334155">· 样本够看且过线再逐步放量</text>
+  <text x="508" y="958" font-size="12" fill="#B91C1C">· 越线停放量 · 可见安全事故立刻暂停回滚</text>
+
+  <!-- Arrow 5B -> 5C -->
+  <line x1="856" y1="924" x2="880" y2="924" stroke="#475569" stroke-width="2"/>
+  <polygon points="888,924 878,918 878,930" fill="#475569"/>
+
+  <!-- Stage 5 Card C -->
+  <rect x="888" y="874" width="386" height="100" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="906" y="896" font-size="14" font-weight="700" fill="#0F172A">8. 四层异常排查与坏例回流</text>
+  <text x="906" y="918" font-size="12" fill="#334155">· 先查评测再查框框：数据分母→Prompt→Rubric→Agent</text>
+  <text x="906" y="938" font-size="12" fill="#334155">· 对比不只减平均分：下钻场景→请求→快照→理由</text>
+  <text x="906" y="958" font-size="12" fill="#1D4ED8">· 线上坏例脱敏清洗 → 沉淀回回归集 + 历史回放</text>
+
+  <!-- ==================== Feedback Loop (Right Side Orthogonal Polyline) ==================== -->
+  <polyline points="1274,924 1324,924 1324,197 1284,197" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-dasharray="6,4"/>
+  <polygon points="1276,197 1286,191 1286,203" fill="#2563EB"/>
+
+  <!-- Vertical Feedback Pill Label -->
+  <rect x="1308" y="476" width="32" height="196" rx="16" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1"/>
+  <text x="1324" y="502" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">坏</text>
+  <text x="1324" y="522" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">例</text>
+  <text x="1324" y="542" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">回</text>
+  <text x="1324" y="562" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">流</text>
+  <text x="1324" y="582" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">与</text>
+  <text x="1324" y="602" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">快</text>
+  <text x="1324" y="622" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">照</text>
+  <text x="1324" y="642" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">回</text>
+  <text x="1324" y="662" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">放</text>
+
+  <!-- Footer Note -->
+  <text x="44" y="1012" font-size="11.5" fill="#64748B">注：当前已完成 17 Persona、免费规则、Promptfoo 旧基线及 Qwen 3.7/3.8 接线；优先补齐「人工校准」「Rubric 锚点与不可评」「首次 Qwen 四关 Release 报告」。</text>
+</svg>

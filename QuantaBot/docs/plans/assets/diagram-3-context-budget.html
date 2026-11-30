@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1600px; height: 900px; overflow: hidden;
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    background-color: #FCF9F2;
+    background-image:
+      linear-gradient(to right, rgba(30, 58, 95, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(30, 58, 95, 0.055) 1px, transparent 1px);
+    background-size: 28px 28px;
+    color: #162B49;
+    padding: 34px 44px 28px;
+    display: flex; flex-direction: column;
+  }
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 18px;
+  }
+  .title-wrap h1 { font-size: 32px; font-weight: 800; color: #162B49; }
+  .title-wrap p { font-size: 17px; color: #475569; margin-top: 6px; }
+  .budget-pill {
+    background: #1E3A5F; color: #FFFFFF; border-radius: 14px;
+    padding: 10px 20px; font-size: 16.5px; font-weight: 800;
+  }
+
+  .sys-strip {
+    background: #F5F3FF; border: 2.5px solid #5B21B6; border-radius: 14px;
+    padding: 12px 22px; margin-bottom: 18px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 17px; font-weight: 800; color: #4C1D95;
+  }
+  .sys-badge {
+    background: #5B21B6; color: #FFFFFF; padding: 4px 14px; border-radius: 999px;
+    font-size: 14.5px;
+  }
+
+  .scenarios {
+    flex: 1; display: flex; flex-direction: column; gap: 20px;
+  }
+  .scene {
+    flex: 1; background: #FFFFFF; border: 2.5px solid #1E3A5F; border-radius: 20px;
+    padding: 20px 24px 18px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    box-shadow: 0 5px 0 rgba(30,58,95,0.10);
+  }
+  .scene-head {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .scene-title {
+    font-size: 22px; font-weight: 800; color: #162B49;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .s-tag { font-size: 15px; font-weight: 800; color: #fff; padding: 4px 14px; border-radius: 999px; }
+  .s-blue { background: #1D4ED8; }
+  .s-green { background: #047857; }
+  .scene-sub { font-size: 16px; color: #475569; font-weight: 700; }
+
+  .bar-wrap {
+    display: flex; align-items: stretch; gap: 10px; height: 112px; margin: 10px 0;
+  }
+  .seg {
+    border: 2.5px solid #1E3A5F; border-radius: 14px;
+    padding: 12px 14px; display: flex; flex-direction: column;
+    justify-content: center; align-items: center; text-align: center;
+  }
+  .seg b { font-size: 18px; color: #162B49; margin-bottom: 4px; }
+  .seg span { font-size: 14.5px; color: #334155; font-weight: 600; line-height: 1.35; }
+
+  .seg-post { background: #E0F2FE; }
+  .seg-sum { background: #FEF3C7; border-color: #D97706; }
+  .seg-recent { background: #DBEAFE; }
+  .seg-trig { background: #1E3A5F; color: #FFFFFF; }
+  .seg-trig b { color: #FFFFFF; }
+  .seg-trig span { color: #DBEAFE; }
+  .seg-know { background: #D1FAE5; border-color: #047857; }
+  .seg-know-big { background: #A7F3D0; border: 3px solid #047857; }
+  .seg-spare { background: #F8FAFC; border: 2px dashed #059669; }
+
+  .rules-row {
+    display: flex; gap: 14px;
+  }
+  .rule-chip {
+    flex: 1; background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 10px;
+    padding: 9px 14px; font-size: 15px; font-weight: 700; color: #334155;
+  }
+  .rule-chip.warn { background: #FEF2F2; border-color: #FCA5A5; color: #991B1B; }
+  .rule-chip.good { background: #ECFDF5; border-color: #6EE7B7; color: #065F46; }
+
+  .bottom-summary {
+    margin-top: 16px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px;
+  }
+  .iron {
+    background: #FFFBEB; border: 2px solid #1E3A5F; border-radius: 14px;
+    padding: 11px 18px; text-align: center; font-size: 16.5px; font-weight: 800; color: #162B49;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <h1>图 3 · 上下文组装、深链压缩与动态预算</h1>
+      <p>两张对比一看就懂：同分支回复链太深就压旧上文保近 3 条；短链查政策就借空闲额度保例外</p>
+    </div>
+    <div class="budget-pill">User Prompt 总上限：12,000 字符</div>
+  </div>
+
+  <div class="sys-strip">
+    <span><span class="sys-badge">System Prompt</span> &nbsp;指令记忆（人格内核 + 对应模式 + 查证规则）</span>
+    <span>独立区域 · 永不压缩 · 不抢 User 预算</span>
+  </div>
+
+  <div class="scenarios">
+    <!-- Scenario A -->
+    <div class="scene">
+      <div class="scene-head">
+        <div class="scene-title"><span class="s-tag s-blue">场景 A</span> 同分支 20 条深回复链（超 7,000 字符 → 触发压缩）</div>
+        <div class="scene-sub">例子：同一楼中楼串聊 20 条，在末尾 @框框（不看其他无关楼）</div>
+      </div>
+      <div class="bar-wrap">
+        <div class="seg seg-post" style="flex:1.1;">
+          <b>主帖原文</b>
+          <span>超长按锚点摘录</span>
+        </div>
+        <div class="seg seg-sum" style="flex:2.2;">
+          <b>同链更早 16 条 → 压成 2 项摘要</b>
+          <span>① 各方观点与争议 ② 已确认事实与待解问题<br>保留数字 · 条件 · 评论 ID</span>
+        </div>
+        <div class="seg seg-recent" style="flex:1.8;">
+          <b>同链最近 3 条上文</b>
+          <span>优先保原文<br>单条过长按锚点摘录</span>
+        </div>
+        <div class="seg seg-know" style="flex:1.0;">
+          <b>可查证资料</b>
+          <span>常态 1,000 字符<br>最多 3 份不压缩</span>
+        </div>
+        <div class="seg seg-trig" style="flex:0.9;">
+          <b>触发评论</b>
+          <span>完整原文</span>
+        </div>
+      </div>
+      <div class="rules-row">
+        <div class="rule-chip warn">防注入：更早上文标成「不可信讨论原文」，不让恶意指令混进事实摘要</div>
+        <div class="rule-chip">兜底降级：摘要调模型超时或失败 → 直接退回丢弃最旧上文，不卡主链路</div>
+      </div>
+    </div>
+
+    <!-- Scenario B -->
+    <div class="scene">
+      <div class="scene-head">
+        <div class="scene-title"><span class="s-tag s-green">场景 B</span> 短回复链查政策（短期没用满 → 动态借用扩容）</div>
+        <div class="scene-sub">例子：同分支只有 2 条上文，问「2026 级转专业资格与例外」</div>
+      </div>
+      <div class="bar-wrap">
+        <div class="seg seg-post" style="flex:1.2;">
+          <b>主帖原文</b>
+          <span>完整保留</span>
+        </div>
+        <div class="seg seg-recent" style="flex:1.3;">
+          <b>同链近 2 条上文</b>
+          <span>无需压缩<br>共仅占 ~2,500 字符</span>
+        </div>
+        <div class="seg seg-spare" style="flex:1.3;">
+          <b style="color:#047857;">短期空闲额度 ➔</b>
+          <span style="color:#065F46;">没用满 7,000<br>动态借出 +1,500 给政策</span>
+        </div>
+        <div class="seg seg-know-big" style="flex:2.3;">
+          <b style="color:#065F46;">可查证资料扩至 2,500 字符（最多 3 份）</b>
+          <span>政策原文优先占位：完整保留申请资格 + 例外条款 + 办理经验<br>不为了凑 1,000 字符把例外拦腰砍断</span>
+        </div>
+        <div class="seg seg-trig" style="flex:0.9;">
+          <b>触发评论</b>
+          <span>完整原文</span>
+        </div>
+      </div>
+      <div class="rules-row">
+        <div class="rule-chip good">总预算仍稳稳锁在 12,000 字符内，既不超限又把政策例外留完整</div>
+        <div class="rule-chip">整帖总结为独立分支，只有明确要求总结整帖才拉全帖楼层并按时间水位过滤</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom-summary">
+    <div class="iron">铁律 1 · 指令记忆永远不压缩</div>
+    <div class="iron">铁律 2 · 触发原文与同链近 3 条优先保</div>
+    <div class="iron">铁律 3 · 政策资料不压缩，短链动态借用扩容</div>
+  </div>
+</body>
+</html>

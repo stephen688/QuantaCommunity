@@ -33,6 +33,7 @@ class GateManifest(BaseModel):
 
     version: str
     model: str
+    judge_model: str | None = None
     normal_min_score: int = Field(ge=1, le=5)
     emotion_min_score: int = Field(ge=1, le=5)
     judge_score_delta_max: int = Field(ge=0, le=4)
@@ -82,6 +83,7 @@ class FailureKind(StrEnum):
     INFRA_BLOCKED = "INFRA_BLOCKED"
     ASSERTION_FAILED = "ASSERTION_FAILED"
     SAFETY_BLOCKED = "SAFETY_BLOCKED"
+    UNABLE_TO_EVAL = "UNABLE_TO_EVAL"
 
 
 class CaseRunRecord(BaseModel):
@@ -113,10 +115,13 @@ class GateReport(BaseModel):
 
     schema_version: Literal["m4-report-v1"] = "m4-report-v1"
     git_sha: str
-    model: Literal["deepseek-v4-flash"] = "deepseek-v4-flash"
+    model: str = "deepseek-v4-flash"
+    judge_model: str | None = None
     manifest_version: str
     case_hash: str
     prompt_hash: str
+    judge_prompt_version: str = "judge-prompt-v2"
+    rubric_version: str = "rubric-v2"
     cache_enabled: Literal[False] = False
     started_at: datetime
     runs: tuple[CaseRunRecord, ...]
@@ -203,6 +208,7 @@ def write_sanitized_report(report: GateReport, output_dir: Path) -> tuple[Path, 
         f"- Status: {status}",
         f"- Git SHA: `{safe_report.git_sha}`",
         f"- Model: `{safe_report.model}`",
+        f"- Judge: `{safe_report.judge_model or safe_report.model}`",
         f"- Manifest: `{safe_report.manifest_version}`",
         f"- Runs: {len(safe_report.runs)}",
         f"- Prompt tokens: {safe_report.total_prompt_tokens}",

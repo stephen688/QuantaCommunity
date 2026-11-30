@@ -1,14 +1,13 @@
-"""M5 控制闸回归：真实管线、KV 和审计，外部模型/记忆使用端口假实现。"""
+"""M5 控制闸回归：真实管线和审计，使用模型和知识索引的假实现。"""
 
 from datetime import UTC, datetime
 
 import pytest
 from tests.unit.pipeline.test_pipeline import (
     _DECISION_JSON,
-    FailingMemoryStore,
     _decision_json_retrieval,
-    _decision_json_with_add,
     _event,
+    _FakeRetriever,
     _m3_deps,
     captured_trace,
 )
@@ -32,22 +31,19 @@ async def test_graylist_blocks_without_model_or_write_and_retains_dirty_snapshot
     assert await run(_event("@框框 帮我解释选课", 2002), deps) == "skipped_graylist"
 
 
-async def test_remote_version_is_memory_namespace_and_trace_has_processing_time(tmp_path):
-    deps = _m3_deps(FakeLLM(responses=[_decision_json_with_add(), "先休息一下"]), tmp_path=tmp_path)
-    original_prompt = deps.persona.system_prompt("情绪陪伴")
+async def test_trace_has_remote_persona_version_and_processing_time(tmp_path):
+    deps = _m3_deps(FakeLLM(responses=[_DECISION_JSON, "收到"]), tmp_path=tmp_path)
+    original_prompt = deps.persona.system_prompt("生活玩梗")
     await deps.kv.set(SWITCH_PERSONA_VERSION_KEY, "m5-test-version", 60)
     await deps.control_plane.refresh()
-    assert await run(_event("@框框 考试很焦虑怎么办", 2003), deps) == "replied"
+    assert await run(_event("@框框 以后多推荐篮球帖", 2003), deps) == "replied"
     trace = captured_trace(deps)
     assert trace.persona_version == "m5-test-version"
     assert trace.duration_ms >= 0
     assert all(
         trace.stage_ms[stage] >= 0 for stage in ("decision", "context", "generation", "write")
     )
-    assert deps.persona.system_prompt("情绪陪伴") == original_prompt
-    hits = await deps.memory_store.recall(42, "m5-test-version", "考试", 5)
-    assert len(hits) == 1
-    assert await deps.memory_store.recall(42, deps.persona.persona_version, "考试", 5) == ()
+    assert deps.persona.system_prompt("生活玩梗") == original_prompt
     row = (await deps.audit.fetch_entries())[-1]
     assert row.duration_ms == trace.duration_ms and row.cost_li == trace.cost_li
 
@@ -65,32 +61,12 @@ async def test_shared_post_attempt_quota_blocks_other_user_and_duplicate_has_aud
     assert (await deps.audit.fetch_entries())[-1].decision == "skipped_idempotent"
 
 
-async def test_memory_write_failures_accumulate_once_per_run_and_open_skips_writes(tmp_path):
-    class CountingMemory(FailingMemoryStore):
-        def __init__(self):
-            self.writes = 0
-
-        async def apply_ops(self, user_id, persona_version, ops):
-            self.writes += 1
-            await super().apply_ops(user_id, persona_version, ops)
-
-    deps = _m3_deps(FakeLLM(responses=[_decision_json_with_add(), "收到"] * 3), tmp_path=tmp_path)
-    deps.breakers = BreakerSet(memory=CircuitBreaker("memory", 2, 30))
-    deps.memory_store = CountingMemory()
-    for index in range(2):
-        assert await run(_event("@框框 考试很焦虑怎么办", 2030 + index), deps) == "replied"
-    assert deps.breakers.memory.state == "open"
-    assert await run(_event("@框框 考试很焦虑怎么办", 2032), deps) == "replied"
-    assert deps.memory_store.writes == 2
-    assert captured_trace(deps).memory_degraded is True
-
-
 async def test_rag_failures_share_memory_breaker_and_open_skips_retrieval(tmp_path):
     class FailingRetriever:
         def __init__(self):
             self.calls = 0
 
-        async def retrieve(self, query, limit=3, doc_kind=None):
+        async def retrieve_candidates(self, query, limit):
             self.calls += 1
             raise RuntimeError("qdrant unavailable")
 
@@ -99,6 +75,7 @@ async def test_rag_failures_share_memory_breaker_and_open_skips_retrieval(tmp_pa
     )
     deps.breakers = BreakerSet(memory=CircuitBreaker("memory", 2, 30))
     deps.retriever = FailingRetriever()
+    deps.knowledge_source = _FakeRetriever(())
     for index in range(3):
         assert await run(_event("@框框 奖助学金政策怎么算", 2040 + index), deps) == "replied"
     assert deps.retriever.calls == 2
@@ -117,7 +94,7 @@ async def test_successful_silent_decision_resets_llm_failures(tmp_path):
 
 
 @pytest.mark.parametrize("operation", ["read_chain", "append_turn"])
-async def test_dialogue_failure_marks_memory_domain_and_trace(tmp_path, monkeypatch, operation):
+async def test_legacy_dialogue_storage_is_never_called(tmp_path, monkeypatch, operation):
     from quanta_bot.memory import dialogue
 
     async def fail(*args, **kwargs):
@@ -127,8 +104,8 @@ async def test_dialogue_failure_marks_memory_domain_and_trace(tmp_path, monkeypa
     deps = _m3_deps(FakeLLM(responses=[_DECISION_JSON, "收到"]), tmp_path=tmp_path)
     deps.breakers = BreakerSet(memory=CircuitBreaker("memory", 1, 30))
     assert await run(_event("@框框 帮我解释选课", 2060), deps) == "replied"
-    assert deps.breakers.memory.state == "open"
-    assert captured_trace(deps).memory_degraded is True
+    assert deps.breakers.memory.state == "closed"
+    assert captured_trace(deps).memory_degraded is False
 
 
 async def test_run_pins_cost_day_across_utc_midnight(tmp_path, monkeypatch):

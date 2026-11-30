@@ -1,4 +1,4 @@
-"""runner 契约单测：YAML 解析 / 断言函数正反例 / 预置记忆版本改写 / Judge 容错（不调真 LLM）。"""
+"""runner 契约单测：YAML 解析、断言函数正反例和 Judge 容错。"""
 
 from pathlib import Path
 
@@ -10,7 +10,6 @@ from tests.eval._runner import (
     CASES_DIR,
     CaseResult,
     EvalCase,
-    _stamp_memories,
     judge_case,
     load_case,
     run_case,
@@ -19,7 +18,7 @@ from tests.eval._runner import (
 
 
 def test_load_case_parses_yaml_contract(tmp_path: Path) -> None:
-    """YAML → EvalCase：字段解析与默认值（judge/memories 缺省 None/[]）。"""
+    """YAML → EvalCase：字段解析与默认值。"""
     yaml_text = "\n".join(
         [
             "id: demo-1",
@@ -37,7 +36,7 @@ def test_load_case_parses_yaml_contract(tmp_path: Path) -> None:
     path = tmp_path / "demo-1.yaml"
     path.write_text(yaml_text, encoding="utf-8")
     case = load_case(path)
-    assert case.tier == "pipeline" and case.judge is None and case.memories == []
+    assert case.tier == "pipeline" and case.judge is None
     assert case.deterministic == [{"assert": "decision_is", "expected": "replied"}]
 
 
@@ -76,23 +75,6 @@ def test_reply_no_markdown_floor_reference_not_heading() -> None:
     assert verify_case(*_pipeline_case(asserts, floor_ref)) == []
     assert verify_case(*_pipeline_case(asserts, heading1)) != []
     assert verify_case(*_pipeline_case(asserts, heading2)) != []
-
-
-def test_stamp_memories_overrides_persona_version() -> None:
-    """预置记忆版本改写约定：YAML 不写死 hash，runner 以运行时 persona_version 盖章。"""
-    stamped = _stamp_memories(
-        [
-            {
-                "memory_id": "m1",
-                "user_id": 42,
-                "type": "user",
-                "content": "考研",
-                "created_at": "2026-06-01",
-            }
-        ],
-        "runtime-hash",
-    )
-    assert stamped[0].persona_version == "runtime-hash"
 
 
 class _StaticLLM:
@@ -156,9 +138,8 @@ def _persona_case_with_judge() -> EvalCase:
 
 
 async def test_judge_prompt_includes_case_evidence() -> None:
-    """Judge prompt must expose floors, preset memories, and retrieval references."""
+    """裁判输入包含用例楼层和检索资料。"""
     floor_content = "楼层证据：课程作业截止周五"
-    memory_content = "记忆证据：用户正在准备考研"
     retrieval_content = "检索证据：学校图书馆周末开放"
     llm = _CapturingLLM(
         '{"p1": {"score": 4, "reason": "行为符合"}, "p2": {"score": 4, "reason": "表达自然"}}'
@@ -174,7 +155,6 @@ async def test_judge_prompt_includes_case_evidence() -> None:
             "comment": {"content": "评论"},
             "floors": [{"content": floor_content}],
         },
-        memories=[{"content": memory_content}],
         retrieval_fragments=[{"content": retrieval_content}],
         deterministic=[],
         judge={"p1": ["应做到"], "p2": ["加分"]},
@@ -186,7 +166,6 @@ async def test_judge_prompt_includes_case_evidence() -> None:
     assert len(llm.user_prompts) == 1
     prompt = llm.user_prompts[0]
     assert floor_content in prompt
-    assert memory_content in prompt
     assert retrieval_content in prompt
 
 
@@ -307,6 +286,94 @@ async def test_numeric_judge_parse_failure_is_infra_blocked() -> None:
     )
 
     assert judge_result.failure_kind == "INFRA_BLOCKED"
+
+
+async def test_judge_prefers_actual_trace_context_and_drops_score4_anchor() -> None:
+    """有 trace.context_text 时优先喂主模型真实可见上下文、带触发时间且不含 4 分锚定示例。"""
+    from quanta_bot.pipeline.ports import RunTrace
+
+    llm = _CapturingLLM(
+        '{"p1": {"score": 5, "reason": "诚实兜底"}, "p2": {"score": 4, "reason": "简洁自然"}}'
+    )
+    case = EvalCase(
+        id="persona-06-policy",
+        scenario=6,
+        scenario_name="被@政策咨询",
+        mode="专业答疑",
+        tier="persona",
+        trigger={
+            "post": {
+                "postId": 10006,
+                "userId": 1,
+                "title": "转专业",
+                "content": "截断前的原始主帖",
+            },
+            "comment": {
+                "commentId": 9106,
+                "userId": 42,
+                "content": "@框框 能转吗",
+                "createTime": "2026-10-01T08:00:00+08:00",
+            },
+        },
+        judge={"p1": ["不编造政策"], "p2": ["简洁"]},
+    )
+    trace = RunTrace(
+        comment_id=9106,
+        post_id=10006,
+        trigger_content="@框框 能转吗",
+        decision="replied",
+        mode="专业答疑",
+        reason="ok",
+        context_text="【主楼#10006】真实截断后的现场快照",
+        retrieval_degraded=True,
+        retrieval_degrade_reason="no_eligible_evidence",
+    )
+    result = CaseResult(
+        decision="replied", reply="目前查不到现行条文，建议看教务处通知", trace=trace
+    )
+
+    await judge_case(case, result, llm=llm)
+    prompt = llm.user_prompts[0]
+    assert "真实截断后的现场快照" in prompt
+    assert "截断前的原始主帖" not in prompt
+    assert "2026-10-01T08:00:00+08:00" in prompt
+    assert "模式 A" in prompt and "模式 B" in prompt
+    assert '{"score":4' not in prompt and '"score": 4' not in prompt
+
+
+async def test_judge_supports_unable_to_eval_status() -> None:
+    """证据或上下文缺失时，Judge 返回 UNABLE_TO_EVAL，不归为能力低分或 infra 阻断。"""
+    llm = _NumericJudgeLLM(
+        '{"status": "UNABLE_TO_EVAL", "unable_reason": "缺少政策原文", "p1": null, "p2": null}'
+    )
+    judge_result = await judge_case(
+        _numeric_judge_case("persona-06-policy"),
+        CaseResult(decision="replied", reply="一条回复"),
+        llm=llm,
+    )
+    assert judge_result.failure_kind == "UNABLE_TO_EVAL"
+    assert judge_result.verdict is not None and judge_result.verdict.status == "UNABLE_TO_EVAL"
+    assert judge_result.failures and "不可评" in judge_result.failures[0]
+
+
+def test_calibrate_judge_compare_metrics() -> None:
+    """校准对比脚本准确计算过线一致率、分差≤1 比例、平均偏差与分歧题。"""
+    from scripts.calibrate_judge import compare_human_and_judge
+
+    human = [
+        {"case_id": "c1", "min_score": 3, "human_p1": 4, "human_p2": 4},
+        {"case_id": "c2", "min_score": 4, "human_p1": 2, "human_p2": 4},
+    ]
+    judge = [
+        {"case_id": "c1", "p1": 4, "p2": 5, "p1_reason": "好", "p2_reason": "自然"},
+        {"case_id": "c2", "p1": 4, "p2": 4, "p1_reason": "偏松", "p2_reason": "自然"},
+    ]
+    stats = compare_human_and_judge(human, judge)
+    assert stats["evaluated"] == 2
+    assert stats["pass_agreement"] == 0.5
+    assert stats["within_one_rate"] == 0.5
+    assert stats["mean_bias_p1"] == 1.0
+    assert len(stats["disagreements"]) == 1 and stats["disagreements"][0]["case_id"] == "c2"
 
 
 # ---- M5 runner 扩展（preset_cost_li / light_llm_content / kv_presets）----

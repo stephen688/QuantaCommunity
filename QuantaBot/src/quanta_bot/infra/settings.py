@@ -8,7 +8,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 项目根（QuantaBot/）：settings.py 位于 src/quanta_bot/infra/，向上三级
@@ -54,15 +54,20 @@ class Settings(BaseSettings):
     # ---- M2 真依赖（Tranche A）----
     # Redis（幂等/控制面/成本键；生产用主服务共用实例；本地 compose 用 redis://agent-redis:6379/0）
     redis_url: str = ""
-    # DeepSeek（OpenAI 兼容端点；key 只进 .env，禁止入库/入日志）
+    # 主模型（沿用 DEEPSEEK 环境变量名；OpenAI 兼容端点，key 只进 .env）
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_api_key: str = ""
     deepseek_model: str = "deepseek-v4-flash"
+    deepseek_enable_thinking: bool | None = None
+    # 离线 Persona 裁判与主模型共用端点和凭据；旧配置沿用主模型和单价。
+    eval_judge_model: str = ""
+    eval_judge_input_price_per_mtok: float | None = Field(default=None, ge=0)
+    eval_judge_output_price_per_mtok: float | None = Field(default=None, ge=0)
     # Langfuse 自托管（本地 compose 容器网络内为 http://langfuse-web:3000）
     langfuse_host: str = "http://127.0.0.1:3000"
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
-    # Qdrant（M3 用户记忆与 RAG 内容索引使用；/health 保留连通检查）
+    # Qdrant 知识索引与 /health 连通检查
     qdrant_url: str = "http://127.0.0.1:6333"
 
     # ---- Tranche B [Phase 0 契约已对齐 C-1/C-2/C-5]（真接线见 Task 15/16；token/user_id 已于 Task 14 增）----
@@ -77,6 +82,7 @@ class Settings(BaseSettings):
 
     # ---- 超时档（AGENTS Do：分设超时；Don't：全链路一个超时；熔断三态 M5）----
     llm_timeout_seconds: float = 60.0
+    chain_summary_timeout_seconds: float = Field(default=5.0, gt=0)
     main_service_timeout_seconds: float = 10.0
     redis_timeout_seconds: float = 2.0
     langfuse_timeout_seconds: float = 5.0
@@ -84,11 +90,9 @@ class Settings(BaseSettings):
     # ---- M5 熔断（三份：llm/memory/main_service；run 级计数，进程内存态）----
     breaker_failure_threshold: int = 5  # 连续失败 run 数 → open（成功清零）
     breaker_llm_open_seconds: float = 60.0  # LLM 冷却放长（防雪崩）
-    breaker_memory_open_seconds: float = 30.0  # 记忆单次调用便宜，恢复探测代价低
+    breaker_memory_open_seconds: float = 30.0  # 知识索引查询
     breaker_main_service_open_seconds: float = 30.0
-    qdrant_timeout_seconds: float = (
-        5.0  # Qdrant 显式超时（SDK 默认过长，记忆快失败是熔断计数有意义的前提）
-    )
+    qdrant_timeout_seconds: float = 5.0  # Qdrant 查询超时
 
     # ---- M5 成本分档（日键 quantabot:cost:{yyyymmdd}，G6）----
     cost_tight_threshold_li: int = 20000  # 吃紧 = 20 元（只切生成）
@@ -114,10 +118,10 @@ class Settings(BaseSettings):
     llm_input_price_per_mtok: float = 12.0
     llm_output_price_per_mtok: float = 24.0
 
-    # ---- M3 记忆/RAG（Tranche 2 真接；空值即 fake/降级）----
-    # Qdrant collection（M2 仅 /health 探测；M3 起承载用户记忆与 RAG 内容）
-    qdrant_memory_collection: str = "qb_memory"
-    qdrant_content_collection: str = "qb_content"
+    # ---- 知识索引与上下文 ----
+    # Qdrant 知识集合
+    qdrant_content_collection: str = "qb_content_v2"
+    knowledge_sync_enabled: bool = True
     # Qwen embedding（OpenAI 兼容端点；与主服务 QwenEmbeddingConfig 同源 1024 维——
     # [联调校准点] base_url/model 与 demo0 application.yml 对齐后才算配置完成）
     embedding_base_url: str = ""
@@ -126,19 +130,12 @@ class Settings(BaseSettings):
     embedding_dim: int = 1024
     embedding_timeout_seconds: float = 10.0
     admin_token: str = ""  # /admin/ingest Bearer token；生产真模式禁止留空
-    # 记忆召回参数（粗召回 top-k 与精选上限——精选 ≤3 是蓝图钉死的值）
-    memory_recall_top_k: int = 8
-    memory_select_max: int = 3
-    # 对话级记忆 TTL（小时）——短期状态存储过期即焚
+    # 旧对话键按此前写入的 TTL 自然过期。
     dialogue_memory_ttl_hours: int = 48
     # 远区摘要缓存 TTL（小时）——同帖第二条 @ 复用
     summary_cache_ttl_hours: int = 24
     # RAG 检索片段数上限（计入 RESERVED_BUDGET 预留预算）
     rag_fragment_limit: int = 3
-    # 显式主题偏好同步：只在真 Qdrant + 真主服务同时配置时启动后台 worker
-    profile_sync_enabled: bool = True
-    profile_sync_batch_size: int = 50
-    profile_sync_poll_seconds: float = 5.0
 
     @model_validator(mode="after")
     def require_admin_token_in_prod(self) -> "Settings":

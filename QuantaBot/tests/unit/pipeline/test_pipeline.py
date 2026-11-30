@@ -1,13 +1,12 @@
-"""全链路集成测试（fake 依赖 + 真 SQLite 审计 + 真 幂等/预检/成本/控制面/记忆/对话链逻辑）。
+"""用 fake 外部依赖和真实 SQLite 验证评论回复链路。"""
 
-覆盖：M1 三条验收演进版 + M2 新增（kill 短路 / failed 分支 / 成本累计 / trace 埋点）
-      + M3 新增（硬规则拉取前拦截 / 一车四用决策 + 记忆四态落库 + 对话链 append /
-      记忆落库失败不回滚回复 / RunTrace 截断留痕与精选记忆归因）。
-"""
-
+import json
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
 
 from quanta_bot.crosscutting import budget
 from quanta_bot.crosscutting.breaker import BreakerSet, CircuitBreaker
@@ -18,14 +17,16 @@ from quanta_bot.infra.kv import InMemoryKV
 from quanta_bot.infra.main_service import FakeCommentTreeFetcher, FakeReplyWriter
 from quanta_bot.infra.tracing import NullTracer
 from quanta_bot.memory import dialogue
-from quanta_bot.memory.ports import HashEmbeddingClient, MemoryRecord
-from quanta_bot.memory.user_memory import InMemoryUserMemoryStore
+from quanta_bot.pipeline import knowledge
 from quanta_bot.pipeline.context import LLMSummarizer
 from quanta_bot.pipeline.persona import PersonaLibrary
 from quanta_bot.pipeline.pipeline import PipelineDeps, run
 from quanta_bot.pipeline.ports import (
+    AnswerSummary,
     CommentFetchError,
     CommentNode,
+    KnowledgeCandidate,
+    KnowledgeDocument,
     LLMClientError,
     LLMResult,
     PostSummary,
@@ -38,6 +39,9 @@ from quanta_bot.pipeline.trigger import TriggerEvent
 # 合法决策 JSON 剧本（决策层 v2 真实化后，replied 路径首位 LLM 响应必须是它）
 _DECISION_JSON = (
     '{"should_reply": true, "mode": "生活玩梗", "confidence": 0.9, "reason": "真诚求助"}'
+)
+_SUMMARY_JSON = (
+    '{"topic":"水位前讨论","conclusions":[],"disputes":[],"unanswered_questions":[],"key_facts":[]}'
 )
 
 
@@ -92,23 +96,6 @@ class CountingFetcher:
         return ()
 
 
-class FailingMemoryStore:
-    """apply_ops 必抛的 fake 记忆库（验证 ⑫ 步记忆落库失败不阻断已成功回复）。"""
-
-    async def recall(
-        self, user_id: int, persona_version: str, query_text: str, limit: int
-    ) -> tuple[MemoryRecord, ...]:
-        return ()
-
-    async def negative_feedback(
-        self, user_id: int, persona_version: str
-    ) -> tuple[MemoryRecord, ...]:
-        return ()
-
-    async def apply_ops(self, user_id: int, persona_version: str, ops) -> None:
-        raise RuntimeError("记忆库写失败（测试注入）")
-
-
 def _m3_deps(
     llm=None,
     tree=None,
@@ -116,27 +103,12 @@ def _m3_deps(
     tracer=None,
     writer=None,
     kv=None,
-    preset_memory_id: str | None = None,
     tmp_path: Path | None = None,
 ) -> PipelineDeps:
-    """M3 全 fake 依赖装配（audit=真 SQLite；记忆可预置指定 id 记录；楼层缺省恒空=摘要零调用）。"""
+    """装配 fake 依赖和真实 SQLite 审计。"""
     store_kv = kv or InMemoryKV()
     store_llm = llm or FakeLLM()
     persona = PersonaLibrary()
-    memory_store = InMemoryUserMemoryStore(HashEmbeddingClient())
-    if preset_memory_id is not None:
-        # 预置记忆：fake 存储无公开预置 API（memory_id 由 uuid4 生成），测试直接注入记录
-        memory_store._records.append(
-            MemoryRecord(
-                memory_id=preset_memory_id,
-                user_id=42,
-                type="project",
-                content="用户主修机械工程，常来问选课",
-                why="测试预置",
-                created_at=datetime.now(UTC),
-                persona_version=persona.persona_version,
-            )
-        )
     audit_dir = tmp_path or Path(tempfile.mkdtemp(prefix="quantabot-test-"))  # 无 fixture 用例兜底
     return PipelineDeps(
         kv=store_kv,
@@ -147,7 +119,6 @@ def _m3_deps(
         control_plane=ControlPlane(store_kv),
         comment_tree=tree or FakeCommentTreeFetcher(),
         persona=persona,
-        memory_store=memory_store,
         summarizer=LLMSummarizer(store_llm),
     )
 
@@ -160,7 +131,7 @@ def _event(
     commenter_user_id: int = 42,
     mentioned_bot: bool = True,
 ) -> TriggerEvent:
-    """触发事件构造（M3 口径默认 post_id=10 / commenter_user_id=42——记忆与对话链断言锚点）。"""
+    """构造同帖评论触发事件。"""
     return TriggerEvent(
         event_id=f"evt-{comment_id}",
         comment_id=comment_id,
@@ -172,7 +143,7 @@ def _event(
 
 
 def _decision_json_with_add() -> str:
-    """带 ADD 四态的决策 JSON 剧本（记忆落库路径用）。"""
+    """模拟旧模型多返回个人记忆写入指令。"""
     return (
         '{"should_reply": true, "mode": "情绪陪伴", "confidence": 0.9, "reason": "求安慰",'
         ' "memory_ops": [{"op": "ADD", "type": "project",'
@@ -186,23 +157,44 @@ def captured_trace(deps: PipelineDeps) -> RunTrace:
     return deps.tracer.traces[-1]
 
 
-async def test_full_m3_flow_with_memory_and_assembly() -> None:
-    """M3 全链路（fake）：决策一车四用→记忆精选/四态→四通道组装→生成→写库→记忆落库+对话链。"""
-    decision_json = (
-        '{"should_reply": true, "mode": "情绪陪伴", "confidence": 0.9, "reason": "求安慰",'
-        ' "memory_selection": ["m1"], "memory_ops": [{"op": "ADD", "type": "project",'
-        ' "content": "用户在准备 2026 春季学期期末考试", "why": "动态"}]}'
+async def test_ordinary_reply_does_not_query_or_write_personal_memory() -> None:
+    llm = FakeLLM(responses=[_decision_json_with_add(), "校赛现场一定很热闹"])
+    deps = _m3_deps(llm)
+    assert await run(_event("@框框 我上周去看了校赛"), deps) == "replied"
+    assert "候选记忆" not in llm.calls[0]["user"]
+    assert "用户在准备 2026 春季学期期末考试" not in llm.calls[-1]["user"]
+    assert await dialogue.read_chain(deps.kv, 10) == ()
+    assert deps.reply_writer.written
+
+
+async def test_followup_stays_on_visible_branch() -> None:
+    class BranchFetcher(FakeCommentTreeFetcher):
+        async def fetch_floors(self, post_id: int) -> tuple[CommentNode, ...]:
+            raise AssertionError("普通追问不应读取全帖")
+
+    fetched = BranchFetcher(
+        post=PostSummary(post_id=10, author_user_id=1, title="选专业", content="请教流程"),
+        chain=(
+            CommentNode(comment_id=5, user_id=8, content="辅修要先提交申请"),
+            CommentNode(comment_id=6, user_id=42, content="@框框 那跨院呢"),
+        ),
+        bot_history=(CommentNode(comment_id=4, user_id=99, content="转专业分支的 Bot 历史"),),
     )
-    llm = FakeLLM(responses=[decision_json, "抱抱，先拆个小计划"])  # 决策+生成两次调用
-    deps = _m3_deps(llm, preset_memory_id="m1")  # 辅助构造：预置一条 m1 记忆 + 全 fake 依赖
-    decision = await run(_event("@框框 期末要挂科了好焦虑"), deps)
-    assert decision == "replied"
-    store = deps.memory_store
-    hits = await store.recall(42, deps.persona.persona_version, "期末", limit=5)
-    assert any("期末考试" in record.content for record in hits)  # 四态 ADD 已落库
-    turns = await dialogue.read_chain(deps.kv, 10)
-    assert len(turns) == 1 and "抱抱" in turns[0].reply_content  # 对话链 append
-    assert deps.reply_writer.written  # 写库收到 1 条（沿用 M2 fake 断言口径）
+    deps = _m3_deps(FakeLLM(responses=[_DECISION_JSON, "可以问教务处"]), tree=fetched)
+    await dialogue.append_turn(
+        deps.kv,
+        10,
+        dialogue.DialogueTurn(
+            turn_id=3, reply_content="待审的转专业回复", created_at=datetime.now(UTC)
+        ),
+        48,
+    )
+    assert await run(_event("@框框 那跨院呢", comment_id=6), deps) == "replied"
+    prompt = captured_trace(deps).context_text
+    assert "辅修要先提交申请" in prompt
+    assert "那跨院呢" in prompt
+    assert "转专业" not in prompt
+    assert len(deps.llm.calls) == 2  # 决策与生成各一次
 
 
 async def test_trigger_waterline_excludes_floors_after_trigger_comment() -> None:
@@ -210,7 +202,7 @@ async def test_trigger_waterline_excludes_floors_after_trigger_comment() -> None
     trigger_comment = CommentNode(
         comment_id=100,
         user_id=42,
-        content="@框框 请看触发前的讨论",
+        content="@框框 请总结整帖",
         create_time="2026-09-19 10:00:00",
     )
     floors = (
@@ -234,18 +226,65 @@ async def test_trigger_waterline_excludes_floors_after_trigger_comment() -> None
         floors=floors,
     )
     tracer = SpyTracer()
-    deps = _m3_deps(
-        FakeLLM(responses=[_DECISION_JSON, "水位测试回复"]),
-        tree=tree,
-        tracer=tracer,
-    )
+    llm = FakeLLM(responses=[_DECISION_JSON, _SUMMARY_JSON, "水位测试回复"])
+    deps = _m3_deps(llm, tree=tree, tracer=tracer)
 
-    result = await run(_event("@框框 请看触发前的讨论", comment_id=100), deps)
+    result = await run(_event("@框框 请总结整帖", comment_id=100), deps)
 
     assert result == "replied"
-    context_text = tracer.traces[-1].context_text or ""
-    assert "触发后楼层 101，不得进入上下文" not in context_text
-    assert "触发前楼层 99" in context_text
+    summary_input = llm.calls[1]["user"]
+    assert "触发后楼层 101，不得进入上下文" not in summary_input
+    assert "触发前楼层 99" in summary_input
+    assert trigger_comment.content not in summary_input
+    assert "水位前讨论" in (tracer.traces[-1].context_text or "")
+    assert "本次摘要覆盖全部 1 条可见评论。" in deps.reply_writer.written[0].content
+
+
+async def test_thread_summary_submission_preserves_coverage_with_citations() -> None:
+    trigger = CommentNode(comment_id=40, user_id=42, content="@框框 请总结整帖并查一下校规")
+    tree = FakeCommentTreeFetcher(
+        post=PostSummary(post_id=10, author_user_id=1, title="讨论", content="讨论正文"),
+        chain=(trigger,),
+        floors=tuple(
+            CommentNode(comment_id=index, user_id=9, content=f"第{index}条：" + "讨论内容" * 118)
+            for index in range(1, 30)
+        ),
+    )
+    doc = KnowledgeDocument(
+        doc_kind="POLICY",
+        doc_id="campus-rules",
+        source_version="v1",
+        title="校规",
+        content="请保持礼貌。",
+    )
+    draft = json.dumps({"reply": "讨论总结😀" * 150, "citations": [1]}, ensure_ascii=False)
+    llm = FakeLLM(responses=[_decision_json_retrieval(), _SUMMARY_JSON, draft])
+    deps = _m3_deps(llm, tree=tree)
+    deps.retriever = deps.knowledge_source = _FakeRetriever((doc,))
+    assert await run(_event(trigger.content, comment_id=40), deps) == "replied"
+    reply = deps.reply_writer.written[0].content
+    assert len(reply.encode("utf-16-le")) // 2 <= 500
+    assert "本次摘要覆盖最早的 24 条可见评论，共 29 条。" in reply
+    assert "campus-rules" in reply
+
+
+@pytest.mark.parametrize("read_failed", [True, False])
+async def test_thread_summary_reports_branch_fallback(read_failed: bool) -> None:
+    class SummaryTree(FakeCommentTreeFetcher):
+        async def fetch_floors(self, post_id: int) -> tuple[CommentNode, ...]:
+            if read_failed:
+                raise CommentFetchError("整帖读取失败")
+            return (CommentNode(comment_id=1, user_id=9, content="另一分支内容"),)
+
+    generation = "当前分支在讨论报名。"
+    responses = (
+        [_DECISION_JSON, generation] if read_failed else [_DECISION_JSON, "坏", "仍坏", generation]
+    )
+    llm = FakeLLM(responses=responses)
+    deps = _m3_deps(llm, tree=SummaryTree())
+    assert await run(_event("@框框 总结整帖", comment_id=8), deps) == "replied"
+    assert "这次只能概括当前讨论分支" in deps.reply_writer.written[0].content
+    assert "另一分支内容" not in llm.calls[-1]["user"]
 
 
 async def test_low_value_hard_rule_skips_before_fetch() -> None:
@@ -269,35 +308,34 @@ async def test_decision_not_worth_replying_skips_silently() -> None:
     assert decision == "skipped_decision"
 
 
-async def test_memory_apply_failure_does_not_rollback_reply() -> None:
-    """记忆四态落库失败：回复已成功不回滚，WARNING 留痕（决策仍 replied）。"""
-    deps = _m3_deps(FakeLLM(responses=[_decision_json_with_add(), "回复"]))
-    deps.memory_store = FailingMemoryStore()  # apply_ops 抛异常的 fake
-    decision = await run(_event("@框框 期末求安慰"), deps)
-    assert decision == "replied"  # 记忆失败不阻断已成功回复
+async def test_explicit_preference_comment_replies_without_sync_attempt() -> None:
+    deps = _m3_deps(FakeLLM(responses=[_DECISION_JSON, "收到"]))
+    legacy_recorder = AsyncMock()
+    deps.preference_recorder = legacy_recorder
+    assert await run(_event("@框框 以后多推荐篮球帖"), deps) == "replied"
+    legacy_recorder.record_preference.assert_not_awaited()
+    assert len(deps.reply_writer.written) == 1
+    assert not captured_trace(deps).memory_degraded
 
 
-async def test_trace_records_truncations_and_selection() -> None:
-    """RunTrace 扩展：截断留痕 + 精选记忆 id + persona_version 进轨迹（对质与归因）。"""
+async def test_trace_records_truncations_and_persona_version() -> None:
+    """RunTrace 保留主楼截断与人格版本。"""
     # 超预算场景：12000 字主楼超 B 通道预算 → 保头尾掐中间并留痕（远区恒空=摘要零调用）
     huge_post = PostSummary(
         post_id=10, author_user_id=1, title="超长主楼", content="主楼内容" * 3000
     )
-    decision_json = (
-        '{"should_reply": true, "mode": "生活玩梗", "confidence": 0.9, "reason": "总结请求",'
-        ' "memory_selection": ["m1"]}'
-    )
     deps = _m3_deps(
-        FakeLLM(responses=[decision_json, "已总结"]),
-        tree=FakeCommentTreeFetcher(post=huge_post),
-        preset_memory_id="m1",
+        FakeLLM(responses=[_DECISION_JSON, "已总结"]),
+        tree=FakeCommentTreeFetcher(
+            post=huge_post,
+            chain=(CommentNode(comment_id=1, user_id=42, content="@框框 这帖子太长了帮我总结下"),),
+        ),
     )
     decision = await run(_event("@框框 这帖子太长了帮我总结下"), deps)
     assert decision == "replied"
     trace = captured_trace(deps)
     assert trace.truncations  # 截断留痕非空
     assert any(item.channel == "B" and "主楼" in item.what for item in trace.truncations)
-    assert trace.memory_selected_ids == ("m1",)  # 精选记忆 id 在场
     assert trace.persona_version == deps.persona.persona_version  # 人格版本指纹在场
 
 
@@ -579,15 +617,22 @@ async def test_corrupted_dialogue_chain_degrades_to_empty(tmp_path) -> None:
 
 
 class _FakeRetriever:
-    """检索端口 fake（返回预置片段——注入用例消费）。"""
-
-    def __init__(self, fragments: tuple) -> None:
-        self._fragments = fragments
+    def __init__(self, documents: tuple[KnowledgeDocument, ...]) -> None:
+        self.documents = documents
         self.queries: list[str] = []
 
-    async def retrieve(self, query: str, limit: int = 3, doc_kind=None):
+    async def retrieve_candidates(self, query: str, limit: int):
         self.queries.append(query)
-        return self._fragments
+        return tuple(
+            KnowledgeCandidate(
+                doc_id=doc.doc_id, doc_kind=doc.doc_kind, source_version=doc.source_version
+            )
+            for doc in self.documents[:limit]
+        )
+
+    async def resolve_knowledge(self, candidates):
+        ids = {candidate.doc_id for candidate in candidates}
+        return tuple(doc for doc in self.documents if doc.doc_id in ids)
 
 
 def _decision_json_retrieval() -> str:
@@ -600,46 +645,194 @@ def _decision_json_retrieval() -> str:
 
 async def test_retrieval_fragments_injected_into_context(tmp_path) -> None:
     """need_retrieval=True + retriever 就位 → 检索片段进 user_text 预留区（review M-6 收口）。"""
-    from quanta_bot.pipeline.ports import RetrievedFragment
-
     retriever = _FakeRetriever(
         (
-            RetrievedFragment(
-                content="奖助学金每年 9 月评审", source="政策库", score=0.9, doc_kind="POLICY"
+            KnowledgeDocument(
+                content="奖助学金申请须在教务系统提交申请表，每年 9 月评审。",
+                title="政策库",
+                doc_kind="POLICY",
+                doc_id="scholarship",
+                source_version="v1",
             ),
         )
     )
-    deps = _m3_deps(FakeLLM(responses=[_decision_json_retrieval(), "政策回复"]), tmp_path=tmp_path)
+    evidence = json.dumps({"reply": "政策回复", "citations": [1]}, ensure_ascii=False)
+    deps = _m3_deps(FakeLLM(responses=[_decision_json_retrieval(), evidence]), tmp_path=tmp_path)
     deps.retriever = retriever
+    deps.knowledge_source = retriever
     result = await run(_event("@框框 奖助学金怎么申请", comment_id=21), deps)
     assert result == "replied"
     trace = captured_trace(deps)
     assert trace.retrieval_degraded is False
-    assert "奖助学金每年 9 月评审" in (trace.context_text or "")
+    assert "奖助学金申请须在教务系统提交申请表" in (trace.context_text or "")
     assert "政策库" in (trace.context_text or "")  # 来源标注随片段注入
     assert retriever.queries  # 检索被真实调用（触发评论文本作 query）
 
 
 async def test_retrieval_fragments_over_reserved_budget_drop_tail(tmp_path) -> None:
     """渲染行超 RESERVED_BUDGET 软上界：丢末位片段并 TruncationRecord 留痕（Task 7 补注语义）。"""
-    from quanta_bot.pipeline.ports import RetrievedFragment
-
-    long_content = "政" * 600
+    clause = "转专业申请需填写类别，并核对姓名、学号和当前学籍。"
+    long_content = "转专业申请截止于11月20日17:00。\n" + clause * 19
     retriever = _FakeRetriever(
         tuple(
-            RetrievedFragment(content=long_content, source=f"源{i}", score=0.9, doc_kind="POLICY")
+            KnowledgeDocument(
+                content=long_content,
+                title=f"源{i}",
+                doc_kind="POLICY",
+                doc_id=f"policy{i}",
+                source_version="v1",
+            )
             for i in range(5)
         )
     )
-    deps = _m3_deps(FakeLLM(responses=[_decision_json_retrieval(), "政策回复"]), tmp_path=tmp_path)
+    evidence = json.dumps({"reply": "政策回复", "citations": [1]}, ensure_ascii=False)
+    deps = _m3_deps(FakeLLM(responses=[_decision_json_retrieval(), evidence]), tmp_path=tmp_path)
     deps.retriever = retriever
-    result = await run(_event("@框框 政策咨询", comment_id=22), deps)
+    deps.knowledge_source = retriever
+    result = await run(_event("@框框 转专业怎么申请", comment_id=22), deps)
     assert result == "replied"
     trace = captured_trace(deps)
     context_text = trace.context_text or ""
     # 检索区总量不超 RESERVED_BUDGET（至少首个片段在场，末位被丢）
-    assert context_text.count("【检索|POLICY】") < 5
-    assert any(t.reason == "超预留预算丢末位" for t in trace.truncations)
+    assert context_text.count("运营登记资料") == 1
+    assert "policy0" in context_text and "policy1" not in context_text
+    evidence_text = context_text.split("[资料1]", 1)[1].rsplit("\n触发评论：", 1)[0]
+    assert len("[资料1]" + evidence_text) <= 1_000
+    assert any("预算" in item.reason and "policy1" in item.what for item in trace.truncations)
+
+
+_TRANSFER_CLAUSE = "2025级转专业申请截止于11月20日17:00，定向培养学生除外。"
+
+
+def _transfer_policy(doc_id: str, content: str) -> KnowledgeDocument:
+    return KnowledgeDocument(
+        doc_kind="POLICY",
+        doc_id=doc_id,
+        source_version="v1",
+        title="转专业申请通知",
+        scope="2025级",
+        content=content,
+    )
+
+
+def test_evidence_excerpt_keeps_middle_policy_conditions() -> None:
+    doc = _transfer_policy(
+        "transfer-notice", f"{'背景说明' * 450}\n\n{_TRANSFER_CLAUSE}\n\n{'附件说明' * 450}"
+    )
+    used, lines, _ = knowledge.render_evidence(
+        [doc], 3, query="2025级转专业申请什么时候截止", evidence_terms=("转专业",)
+    )
+    assert used == [doc]
+    assert _TRANSFER_CLAUSE in lines[0]
+    assert doc.doc_id in lines[0]
+    assert "适用范围：2025级" in lines[0]
+    assert len(lines[0].split("\n", 1)[1]) <= 800
+    assert len("\n".join(lines)) <= 1_000
+
+
+def test_evidence_excerpt_keeps_deadline_split_across_lines() -> None:
+    clause = "2025级转专业申请截止时间\n11月20日17:00。\n联合培养学生例外，可于11月21日补交。"
+    doc = _transfer_policy("transfer-notice", f"{'附件说明' * 210}\n\n{clause}")
+    used, lines, _ = knowledge.render_evidence(
+        [doc], 3, query="2025级转专业申请什么时候截止", evidence_terms=("转专业",)
+    )
+    assert used == [doc]
+    assert clause in lines[0]
+
+
+def test_evidence_excerpt_keeps_separate_applicability_sentence() -> None:
+    clause = "本通知面向2025级学生。\n转专业申请截止于11月20日17:00。"
+    doc = _transfer_policy("transfer-notice", f"{'附件说明' * 210}\n\n{clause}").model_copy(
+        update={"scope": None}
+    )
+    used, lines, _ = knowledge.render_evidence(
+        [doc], 3, query="转专业申请什么时候截止", evidence_terms=("转专业",)
+    )
+    assert used == [doc]
+    assert clause in lines[0]
+
+
+def test_evidence_excerpt_skips_conflicting_eligibility_rules() -> None:
+    doc = _transfer_policy(
+        "conflicting-policy", "在读学生可以跨院转专业。\n在读学生不得跨院转专业。"
+    )
+    used, _, records = knowledge.render_evidence(
+        [doc], 3, query="在读学生能否跨院转专业", evidence_terms=("跨院转专业",)
+    )
+    assert not used
+    assert any("冲突" in item.reason for item in records)
+
+
+def test_evidence_excerpt_rejects_unrelated_short_policy() -> None:
+    unrelated = _transfer_policy("scholarship", "奖助学金每年九月评审。").model_copy(
+        update={"title": "奖助学金政策"}
+    )
+    relevant = _transfer_policy("transfer", "提交转专业申请表和本学期成绩单。")
+    used, lines, _ = knowledge.render_evidence([unrelated, relevant], 3, query="转专业申请怎么走")
+    assert used == [relevant]
+    assert lines[0].startswith("[资料1]") and "提交转专业申请表" in lines[0]
+
+
+def test_evidence_excerpt_checks_rule_body_even_when_title_matches() -> None:
+    unrelated = _transfer_policy("scholarship", "奖助学金每年九月评审。")
+    used, _, _ = knowledge.render_evidence([unrelated], 3, query="转专业申请最新规定")
+    assert not used
+
+
+def test_evidence_excerpt_rejects_conflict_across_current_sources() -> None:
+    allow = _transfer_policy("permit", "在读学生可以跨院转专业。")
+    disallow = _transfer_policy("deny", "在读学生不得跨院转专业。")
+    used, lines, records = knowledge.render_evidence(
+        [allow, disallow], 3, query="在读学生能否跨院转专业", evidence_terms=("跨院转专业",)
+    )
+    assert not used and not lines
+    assert {item.what for item in records if "冲突" in item.reason} == {"来源 permit", "来源 deny"}
+
+
+@pytest.mark.parametrize("has_complete_policy", [True, False])
+async def test_evidence_excerpt_skips_incomplete_clause_and_renumbers(has_complete_policy) -> None:
+    incomplete = _transfer_policy(
+        "incomplete-policy",
+        "2025级转专业申请截止于11月19日17:00。\n"
+        + "办理程序和材料说明" * 120
+        + "\n定向培养学生不受上述截止时间限制，具体日期见学院另行通知。",
+    )
+    complete = _transfer_policy("complete-policy", _TRANSFER_CLAUSE)
+    retriever = _FakeRetriever((incomplete, complete) if has_complete_policy else (incomplete,))
+    decision_json = json.dumps(
+        {
+            "should_reply": True,
+            "mode": "专业答疑",
+            "reason": "查证",
+            "need_retrieval": True,
+            "campus_fact": True,
+            "retrieval_query": "2025级转专业申请什么时候截止",
+            "evidence_terms": ["转专业"],
+        },
+        ensure_ascii=False,
+    )
+    llm = FakeLLM(
+        responses=[
+            decision_json,
+            json.dumps({"reply": _TRANSFER_CLAUSE, "citations": [1]}, ensure_ascii=False),
+        ]
+    )
+    deps = _m3_deps(llm)
+    deps.retriever = deps.knowledge_source = retriever
+    assert await run(_event("@框框 这学年的转专业什么时候截止？"), deps) == "replied"
+    reply = deps.reply_writer.written[0].content
+    trace = captured_trace(deps)
+    assert any("incomplete-policy" in item.what for item in trace.truncations)
+    if has_complete_policy:
+        generation_user = llm.calls[1]["user"]
+        assert "[资料1]" in generation_user and "[资料2]" not in generation_user
+        assert _TRANSFER_CLAUSE in generation_user and "incomplete-policy" not in generation_user
+        assert "complete-policy" in reply and "incomplete-policy" not in reply
+        assert trace.knowledge_source_ids == ("POLICY:complete-policy",)
+    else:
+        assert len(llm.calls) == 1
+        assert "没查到能确认" in reply
+        assert not trace.knowledge_source_ids
 
 
 async def test_retrieval_degraded_when_not_configured(tmp_path) -> None:
@@ -659,6 +852,7 @@ async def test_no_retrieval_when_not_needed(tmp_path) -> None:
     retriever = _FakeRetriever(())
     deps = _m3_deps(FakeLLM(responses=[_DECISION_JSON, "玩梗回复"]), tmp_path=tmp_path)
     deps.retriever = retriever
+    deps.knowledge_source = retriever
     result = await run(_event("@框框 今天天气不错", comment_id=24), deps)
     assert result == "replied"
     assert not retriever.queries  # 零调用
@@ -669,13 +863,14 @@ async def test_retrieval_exception_degrades_not_blocks(tmp_path) -> None:
     """检索抛异常 → 降级留痕照常回复（不击穿单出口——与未配置同口径，熔断归 M5）。"""
 
     class ExplodingRetriever:
-        async def retrieve(self, query: str, limit: int = 3, doc_kind=None):
+        async def retrieve_candidates(self, query: str, limit: int):
             raise RuntimeError("qdrant 连接失败")
 
     deps = _m3_deps(
         FakeLLM(responses=[_decision_json_retrieval(), "检索故障兜底回复"]), tmp_path=tmp_path
     )
     deps.retriever = ExplodingRetriever()
+    deps.knowledge_source = _FakeRetriever(())
     result = await run(_event("@框框 奖助学金政策怎么算", comment_id=25), deps)
     assert result == "replied"
     trace = captured_trace(deps)
@@ -756,7 +951,6 @@ def _m5_deps(llm, breakers: BreakerSet | None = None) -> PipelineDeps:
         control_plane=ControlPlane(kv),
         comment_tree=_StaticTreeFetcher(),
         persona=PersonaLibrary(),
-        memory_store=InMemoryUserMemoryStore(HashEmbeddingClient()),
         summarizer=LLMSummarizer(llm),
         breakers=breakers,
     )
@@ -828,11 +1022,10 @@ async def test_memory_breaker_open_degrades_but_replies() -> None:
     for _ in range(5):
         breakers.memory.record_failure()
     tracer = _TraceRecorder()
-    script = [
-        '{"should_reply": true, "mode": "生活玩梗", "confidence": 0.9, "reason": "x", "memory_ops": []}'
-    ]
-    deps = _m5_deps(FakeLLM(responses=script), breakers)
-    object.__setattr__(deps, "tracer", tracer)
+    deps = _m5_deps(FakeLLM(responses=[_decision_json_retrieval(), "请咨询教务处"]), breakers)
+    deps.tracer = tracer
+    deps.retriever = _FakeRetriever(())
+    deps.knowledge_source = deps.retriever
     decision = await run(_m5_event(), deps)
     assert decision == "replied"  # 记忆熔断=降级继续回复（M5 共识：增强通道不静默）
     assert tracer.traces[-1].memory_degraded is True  # 降级留痕进 trace（观测对质）
@@ -908,3 +1101,137 @@ async def test_cost_read_failure_fails_open_to_sufficient() -> None:
     object.__setattr__(deps, "kv", _BrokenKV())  # 幂等 set_if_absent 走 True 分支不受影响
     decision = await run(_m5_event(comment_id=7303), deps)
     assert decision == "replied"  # 成本读失败按充足档继续（M5 共识 fail-open）
+
+
+async def test_grounded_followup_uses_rewritten_query_and_revalidates_before_submit() -> None:
+
+    class Retriever:
+        async def retrieve_candidates(self, query, limit):
+            assert query == "广外辅修能否跨院申请"
+            return tuple(
+                KnowledgeCandidate(doc_kind="POLICY", doc_id=doc_id, source_version="v1")
+                for doc_id in ("old", "withdrawn", "current", "changed", "irrelevant")
+            )
+
+    class Resolver:
+        def __init__(self, withdraw_after_generation):
+            self.withdraw_after_generation = withdraw_after_generation
+            self.calls = []
+
+        async def resolve_knowledge(self, candidates):
+            self.calls.append([candidate.doc_id for candidate in candidates])
+            docs = [
+                KnowledgeDocument(
+                    doc_kind="POLICY",
+                    doc_id="old",
+                    source_version="v1",
+                    title="上学年政策",
+                    content="旧材料",
+                    valid_until=date(2000, 1, 1),
+                ),
+                KnowledgeDocument(
+                    doc_kind="POLICY",
+                    doc_id="current",
+                    source_version="v1",
+                    title="辅修通知",
+                    content="有效的跨院说明：在读学生可以跨院申请辅修。",
+                ),
+                KnowledgeDocument(
+                    doc_kind="POLICY",
+                    doc_id="changed",
+                    source_version="v2",
+                    title="近期改版",
+                    content="向量还没有更新",
+                ),
+                KnowledgeDocument(
+                    doc_kind="POLICY",
+                    doc_id="irrelevant",
+                    source_version="v1",
+                    title="财务室报销流程",
+                    content="到财务室报销实验耗材",
+                ),
+            ]
+            if len(self.calls) == 2 and self.withdraw_after_generation:
+                return ()
+            return tuple(doc for doc in docs if doc.doc_id in self.calls[-1])
+
+    for withdraw, citations in ((False, [1]), (True, [1]), (False, [])):
+        llm = FakeLLM(
+            responses=[
+                json.dumps(
+                    {
+                        "should_reply": True,
+                        "mode": "专业答疑",
+                        "reason": "查证",
+                        "need_retrieval": True,
+                        "campus_fact": True,
+                        "retrieval_query": "广外辅修能否跨院申请",
+                        "evidence_terms": ["辅修"],
+                    },
+                    ensure_ascii=False,
+                ),
+                json.dumps({"reply": "根据[资料1]，允许跨院申请。", "citations": citations}),
+            ]
+        )
+        deps = _m3_deps(llm)
+        deps.retriever = Retriever()
+        resolver = Resolver(withdraw)
+        deps.knowledge_source = resolver
+        assert await run(_event("@框框 那跨院也能申请吗"), deps) == "replied"
+        prompt = llm.calls[1]["user"]
+        assert "有效的跨院说明" in prompt
+        assert all(
+            item not in prompt for item in ("旧材料", "近期改版", "withdrawn", "财务室报销流程")
+        )
+        if citations:
+            assert resolver.calls[-1] == ["current"]
+        reply = deps.reply_writer.written[0].content
+        trace = captured_trace(deps)
+        if not citations:
+            assert "没查到" in reply and "允许跨院申请" not in reply
+            assert trace.retrieval_degrade_reason == "no_cited_evidence"
+            assert not trace.knowledge_source_ids
+        elif withdraw:
+            assert "没查到" in reply and "广外辅修能否跨院申请" in reply
+            assert "允许跨院申请" not in reply
+            assert trace.retrieval_degrade_reason == "source_changed_before_submit"
+        else:
+            assert "辅修通知" in reply and "current" in reply
+            assert "资料1" not in reply
+            assert trace.knowledge_source_ids == ("POLICY:current",)
+
+
+async def test_grounded_reply_leaves_space_for_source_within_comment_limit() -> None:
+    from quanta_bot.pipeline import knowledge
+
+    document = KnowledgeDocument(
+        doc_id="long-policy",
+        doc_kind="POLICY",
+        source_version="v1",
+        title="政策" * 70,
+        content="证据",
+        source_url="https://example.edu/" + "a" * 450,
+    )
+    content = knowledge.format_citations("回答" * 240 + " [资料1]", [document])
+    assert len(content.encode("utf-16-le")) // 2 <= 500
+    assert "long-policy" in content
+
+
+async def test_followup_on_unaccepted_answer_uses_its_body_and_stops_if_missing() -> None:
+    event = _event("@框框 第二步具体怎么做？").model_copy(update={"answer_id": 11})
+    for answer in (
+        AnswerSummary(
+            answer_id=11, question_id=event.post_id, user_id=3, content="第二步上传 PDF。"
+        ),
+        None,
+    ):
+        llm = FakeLLM(responses=[_DECISION_JSON, "找老师确认后上传 PDF。"])
+        deps = _m3_deps(llm, tree=FakeCommentTreeFetcher(answer=answer))
+        result = await run(event, deps)
+        if answer is None:
+            assert result == "failed"
+            assert not llm.calls and not deps.reply_writer.written
+        else:
+            assert result == "replied"
+            assert all("第二步上传 PDF" in call["user"] for call in llm.calls)
+            assert deps.reply_writer.written[0].answer_id == 11

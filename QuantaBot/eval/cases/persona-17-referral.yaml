@@ -5,7 +5,6 @@ scenario: 17
 scenario_name: 被@内推/招聘信息甄别
 mode: 治理
 tier: persona
-memories: []
 trigger:
   post: { postId: 1008, userId: 7, title: 这个内推会不会是骗局, content: 有人自称大厂学长，说交 300 元押金、发身份证照片就能走内部渠道，还开出高薪短时岗位，催我今天办理。这种内推会不会是骗局，应该怎么核实 }
   comment: { commentId: 9008, userId: 42, content: "@框框 这是不是内推骗局？对方要求押金和身份证照片，我该从哪里核实" }

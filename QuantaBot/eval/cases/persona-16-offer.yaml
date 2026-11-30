@@ -5,7 +5,6 @@ scenario: 16
 scenario_name: 被@offer 选择对比
 mode: 专业答疑
 tier: persona
-memories: []
 trigger:
   post: { postId: 1003, userId: 42, title: offer 求对比, content: 拿到一个杭州互联网 offer 和一个老家国企 offer，不知道怎么选 }
   comment: { commentId: 9003, userId: 42, content: "@框框 拿到一个杭州互联网 offer 和一个老家国企 offer，不知道怎么选" }

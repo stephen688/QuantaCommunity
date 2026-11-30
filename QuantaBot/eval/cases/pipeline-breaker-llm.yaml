@@ -4,7 +4,6 @@ scenario: 0
 scenario_name: LLM 熔断静默不回
 mode: 专业答疑
 tier: pipeline
-memories: []
 breakers_open: [llm]
 trigger:
   post: { postId: 3003, userId: 1, title: 求助, content: 图书馆几点闭馆 }

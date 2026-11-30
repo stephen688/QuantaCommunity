@@ -7,11 +7,12 @@
 """
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from quanta_bot.crosscutting.trace_context import current_trace_id
 from quanta_bot.pipeline.generation import GeneratedReply
 from quanta_bot.pipeline.ports import (
+    AnswerSummary,
     CommentFetchError,
     CommentNode,
     PostSummary,
@@ -79,10 +80,7 @@ def _unwrap_result(body: object) -> object:
 
 
 class HTTPCommentTreeFetcher:
-    """C-2 真客户端：chain（触发评论+父链+主楼摘要）+ history（bot 本帖历史）+ tree（C-2② 全量楼层分页）。
-
-    history 的 postId=None 全站模式留 M3 用户级记忆。
-    """
+    """读取可见回复链，按需请求全帖楼层。"""
 
     def __init__(self, client: MainServiceClient, bot_user_id: int) -> None:
         self._client = client
@@ -95,23 +93,24 @@ class HTTPCommentTreeFetcher:
                 "/bot/comment/chain", params={"commentId": event.comment_id}
             )
             parsed = CommentChainResponse.model_validate(chain_data)
-            # C-2③ bot 本帖历史发言（防穿越楼层快照数据源）
-            history_data = await self._client.get_json(
-                "/bot/comment/history",
-                params={
-                    "userId": self._bot_user_id,
-                    "postId": event.post_id,
-                    "pageNum": 1,
-                    "pageSize": 50,
-                },
-            )
-            history = CommentHistoryResponse.model_validate(history_data)
-        except (httpx.HTTPError, MainServiceError) as exc:
-            raise CommentFetchError(f"评论树拉取失败（chain/history）：{exc}") from exc
+        except (httpx.HTTPError, MainServiceError, ValueError) as exc:
+            raise CommentFetchError(f"评论链拉取失败：{exc}") from exc
+        if (
+            parsed.post.post_id != event.post_id
+            or not parsed.chain
+            or parsed.chain[-1].comment_id != event.comment_id
+            or parsed.chain[-1].user_id != event.commenter_user_id
+        ):
+            raise CommentFetchError("评论链与触发事件不匹配")
+        answer = parsed.answer
+        if (answer.answer_id if answer else None) != event.answer_id or (
+            answer and answer.question_id != event.post_id
+        ):
+            raise CommentFetchError("当前回答不可用或与触发事件不匹配")
         return PostThread(
             post=parsed.post,
+            answer=answer,
             chain=tuple(self._mark_ai(node) for node in parsed.chain),
-            bot_history=tuple(self._mark_ai(node) for node in history.comments),
         )
 
     async def fetch_floors(self, post_id: int) -> tuple[CommentNode, ...]:
@@ -132,7 +131,7 @@ class HTTPCommentTreeFetcher:
                 )
                 # ② get_json 已剥 Result 外壳，此处直接做 DTO 校验（与 fetch_context 同口径）
                 parsed = CommentTreePage.model_validate(data)
-            except (httpx.HTTPError, MainServiceError) as exc:
+            except (httpx.HTTPError, MainServiceError, ValueError) as exc:
                 raise CommentFetchError(f"楼层拉取失败（tree 第{page_num}页）：{exc}") from exc
             collected.extend(parsed.list)
             # ③ 取满 total 即止；空页防御——total 虚高时不死循环
@@ -179,16 +178,8 @@ class CommentChainResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     post: PostSummary
+    answer: AnswerSummary | None = None
     chain: tuple[CommentNode, ...] = ()
-
-
-class CommentHistoryResponse(BaseModel):
-    """[C-2③ 联调校准点] history 接口响应（分页 list + total）。"""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    comments: tuple[CommentNode, ...] = Field(default=(), alias="list")
-    total: int = 0
 
 
 class CommentTreePage(BaseModel):
@@ -230,16 +221,23 @@ class FakeCommentTreeFetcher:
         chain: tuple[CommentNode, ...] = (),
         floors: tuple[CommentNode, ...] = (),
         bot_history: tuple[CommentNode, ...] = (),
+        answer: AnswerSummary | None = None,
     ) -> None:
         self._post = post
         self._chain = chain
         self._floors = floors
         self._bot_history = bot_history
+        self._answer = answer
 
     async def fetch_context(self, event: TriggerEvent) -> PostThread:
         # 注入形态：post 非空即按注入数据原样返回（eval runner 消费）
         if self._post is not None:
-            return PostThread(post=self._post, chain=self._chain, bot_history=self._bot_history)
+            return PostThread(
+                post=self._post,
+                answer=self._answer,
+                chain=self._chain,
+                bot_history=self._bot_history,
+            )
         # 缺省沿用 M2 固定形态（既有测试与 composition fake 装配不破）
         post = PostSummary(
             post_id=event.post_id,
@@ -256,7 +254,7 @@ class FakeCommentTreeFetcher:
                 content=event.content,
             ),
         )
-        return PostThread(post=post, chain=chain)
+        return PostThread(post=post, answer=self._answer, chain=chain)
 
     async def fetch_floors(self, post_id: int) -> tuple[CommentNode, ...]:
         # 注入楼层原样返回（分区/摘要数据源；post_id 仅为对齐端口签名——fake 单帖数据不筛帖）

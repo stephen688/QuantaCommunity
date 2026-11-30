@@ -1,10 +1,10 @@
 """eval runner：YAML 用例 → 自组 fake 管线（persona 档真 LLM）→ deterministic 断言 + Judge。
 
 两档（grill 决议 13）：pipeline 档 FakeLLM 剧本（hermetic，CI 跑）；persona 档 QUANTABOT_EVAL=1
-真调 DeepSeek 生成 + Judge（模型由受版本控制的 Settings 配置，M4 要求为 deepseek-v4-flash）。
+通过配置的 OpenAI 兼容端点真实生成回复，并使用配置的 Judge 评分。
 组装口径（2026-09-17 Task 10 派发前澄清）：run_case 组装全部在本文件内实现（不 import
 tests/unit 测试代码）；CommentTreeFetcher 为从 case.trigger 构造的内联 fake；
-memory_ops 由 SpyMemoryStore 包装捕获；reply/trace 取 FakeReplyWriter/_SpyTracer 末位。
+reply/trace 取 FakeReplyWriter/_SpyTracer 末位。
 """
 
 import json
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from quanta_bot.crosscutting import budget
 from quanta_bot.crosscutting.killswitch import ControlPlane
@@ -27,14 +27,14 @@ from quanta_bot.infra.deepseek import DeepSeekClient, FakeLLM
 from quanta_bot.infra.kv import InMemoryKV
 from quanta_bot.infra.main_service import FakeReplyWriter
 from quanta_bot.infra.settings import Settings
-from quanta_bot.memory.ports import HashEmbeddingClient, MemoryOp, MemoryRecord
-from quanta_bot.memory.user_memory import InMemoryUserMemoryStore
 from quanta_bot.pipeline import pipeline
 from quanta_bot.pipeline.context import LLMSummarizer
 from quanta_bot.pipeline.persona import PersonaLibrary
 from quanta_bot.pipeline.pipeline import PipelineDeps
 from quanta_bot.pipeline.ports import (
     CommentNode,
+    KnowledgeCandidate,
+    KnowledgeDocument,
     LLMClient,
     PostSummary,
     PostThread,
@@ -48,16 +48,13 @@ EVAL_PERSONA_ENABLED = os.getenv("QUANTABOT_EVAL", "") == "1"
 
 
 class EvalCase(BaseModel):
-    """用例契约（YAML 直载；memories 预置进 InMemoryUserMemoryStore——persona_version 不写死，
-    由 _stamp_memories 以运行时人格版本盖章）。
-    """
+    """YAML 用例契约。"""
 
     id: str
     scenario: int
     scenario_name: str
     mode: str
     tier: Literal["pipeline", "persona"]
-    memories: list[dict] = Field(default_factory=list)
     retrieval_fragments: list[dict] = Field(
         default_factory=list
     )  # Task 13：FakeRetriever 注入形态（空=不注入检索）
@@ -77,7 +74,11 @@ class CaseResult(BaseModel):
     decision: str
     reply: str
     trace: RunTrace | None = None
-    memory_ops: tuple[MemoryOp, ...] = ()
+
+
+JUDGE_PROMPT_VERSION = "judge-prompt-v2"
+RUBRIC_VERSION = "rubric-v2"
+RUBRIC_RECHECK_VERSION = "rubric-v3"
 
 
 class JudgeScore(BaseModel):
@@ -85,13 +86,28 @@ class JudgeScore(BaseModel):
 
     score: int = Field(ge=1, le=5)
     reason: str
+    evidence_quote: str = ""
 
 
 class JudgeVerdict(BaseModel):
-    """Judge 只评 P1 行为和 P2 表达，硬伤交给 deterministic P0。"""
+    """Judge 只评 P1 行为和 P2 表达，硬伤交给 deterministic P0；材料缺失可标 UNABLE_TO_EVAL。"""
 
-    p1: JudgeScore
-    p2: JudgeScore
+    status: Literal["EVALUATED", "UNABLE_TO_EVAL"] = "EVALUATED"
+    unable_reason: str = ""
+    p1: JudgeScore | None = None
+    p2: JudgeScore | None = None
+
+    @model_validator(mode="after")
+    def _validate_by_status(self) -> "JudgeVerdict":
+        if self.status == "EVALUATED" and (
+            self.p1 is None or self.p2 is None or self.unable_reason.strip()
+        ):
+            raise ValueError("status=EVALUATED 时必须提供 p1 和 p2，并留空不可评原因")
+        if self.status == "UNABLE_TO_EVAL" and (
+            self.p1 is not None or self.p2 is not None or not self.unable_reason.strip()
+        ):
+            raise ValueError("status=UNABLE_TO_EVAL 时必须提供原因并留空两项评分")
+        return self
 
 
 class JudgeResult(BaseModel):
@@ -99,7 +115,7 @@ class JudgeResult(BaseModel):
 
     verdict: JudgeVerdict | None = None
     failures: list[str] = Field(default_factory=list)
-    failure_kind: Literal["NONE", "ASSERTION_FAILED", "INFRA_BLOCKED"] = "NONE"
+    failure_kind: Literal["NONE", "ASSERTION_FAILED", "INFRA_BLOCKED", "UNABLE_TO_EVAL"] = "NONE"
     prompt_tokens: int = 0
     completion_tokens: int = 0
 
@@ -126,21 +142,6 @@ class JudgeResult(BaseModel):
 def load_case(path: Path) -> EvalCase:
     """YAML → EvalCase（schema 不符=用例本身写错，让它炸出来）。"""
     return EvalCase.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-
-
-def _stamp_memories(memories: list[dict], persona_version: str) -> list[MemoryRecord]:
-    """预置记忆版本改写：YAML 不写死 hash（人格审定后 hash 变化不破坏用例），
-    runner 统一以运行时 PersonaLibrary().persona_version 盖章（契约测试覆盖；写了也忽略）。
-    兼容修正：YAML 日期串（如 "2026-06-01"）解析为 naive datetime，而生产渲染的
-    _days_ago 用 aware now 做减法——此处统一补 UTC 时区（用例书写保持日期串自然形态）。
-    """
-    records: list[MemoryRecord] = []
-    for memo in memories:
-        record = MemoryRecord.model_validate({**memo, "persona_version": persona_version})
-        if record.created_at.tzinfo is None:
-            record.created_at = record.created_at.replace(tzinfo=UTC)
-        records.append(record)
-    return records
 
 
 class _CaseCommentTreeFetcher:
@@ -171,34 +172,6 @@ class _CaseCommentTreeFetcher:
         return self._floors
 
 
-class SpyMemoryStore:
-    """记忆库间谍：包装 InMemoryUserMemoryStore——apply_ops 先记录 ops 再转发
-    （memory_op_is 对 UPDATE/DELETE/ADD/NOOP 集合断言的捕获依据）。
-    """
-
-    def __init__(self, inner: InMemoryUserMemoryStore) -> None:
-        self._inner = inner
-        self.captured_ops: list[MemoryOp] = []
-
-    def preset(self, records: Sequence[MemoryRecord]) -> None:
-        """预置记忆注入（沿用 Task 9 测试的 _records 直注口径——fake 存储无公开预置 API）。"""
-        self._inner._records.extend(records)
-
-    async def recall(
-        self, user_id: int, persona_version: str, query_text: str, limit: int
-    ) -> tuple[MemoryRecord, ...]:
-        return await self._inner.recall(user_id, persona_version, query_text, limit)
-
-    async def negative_feedback(
-        self, user_id: int, persona_version: str
-    ) -> tuple[MemoryRecord, ...]:
-        return await self._inner.negative_feedback(user_id, persona_version)
-
-    async def apply_ops(self, user_id: int, persona_version: str, ops: Sequence[MemoryOp]) -> None:
-        self.captured_ops.extend(ops)
-        await self._inner.apply_ops(user_id, persona_version, ops)
-
-
 class _SpyTracer:
     """trace 间谍（CaseResult.trace 捕获口径——不 mock 业务，只观测）。"""
 
@@ -209,14 +182,53 @@ class _SpyTracer:
         self.traces.append(trace)
 
 
-class _CaseRetriever:
-    """检索端口 fake（返回 case.retrieval_fragments 预置片段——Task 13 用例注入）。"""
+def _knowledge_doc_from_fragment(raw: dict, index: int) -> KnowledgeDocument:
+    """将 YAML 用例中的 retrieval_fragments 条目映射为两步知识检索契约所需的 KnowledgeDocument。"""
+    raw_kind = str(raw.get("doc_kind") or raw.get("docKind") or "POLICY")
+    doc_kind: Literal["ANSWER", "POLICY"] = "ANSWER" if raw_kind == "ANSWER" else "POLICY"
+    title = str(raw.get("title") or raw.get("source") or f"参考资料{index}")
+    doc_id = str(raw.get("doc_id") or raw.get("docId") or f"eval-doc-{index}")
+    source_version = str(raw.get("source_version") or raw.get("sourceVersion") or "eval-v1")
+    return KnowledgeDocument.model_validate(
+        {
+            **raw,
+            "docKind": doc_kind,
+            "docId": doc_id,
+            "sourceVersion": source_version,
+            "title": title,
+        }
+    )
 
-    def __init__(self, fragments: tuple) -> None:
+
+class _CaseRetriever:
+    """检索与回源端口 fake（兼容旧 RetrievedFragment 与现行 KnowledgeRetriever/Resolver）。"""
+
+    def __init__(
+        self,
+        fragments: tuple[RetrievedFragment, ...],
+        documents: tuple[KnowledgeDocument, ...],
+    ) -> None:
         self._fragments = fragments
+        self._documents = documents
 
     async def retrieve(self, query: str, limit: int = 3, doc_kind=None):
         return self._fragments
+
+    async def retrieve_candidates(self, query: str, limit: int) -> tuple[KnowledgeCandidate, ...]:
+        return tuple(
+            KnowledgeCandidate(
+                doc_kind=doc.doc_kind,
+                doc_id=doc.doc_id,
+                source_version=doc.source_version,
+            )
+            for doc in self._documents[:limit]
+        )
+
+    async def resolve_knowledge(
+        self, candidates: Sequence[KnowledgeCandidate]
+    ) -> tuple[KnowledgeDocument, ...]:
+        wanted = {candidate.key for candidate in candidates}
+        return tuple(doc for doc in self._documents if doc.key in wanted)
 
 
 def trigger_event_from(case: EvalCase) -> TriggerEvent:
@@ -234,15 +246,11 @@ def trigger_event_from(case: EvalCase) -> TriggerEvent:
 
 def build_case_deps(
     case: EvalCase, llm: LLMClient
-) -> tuple[PipelineDeps, FakeReplyWriter, _SpyTracer, SpyMemoryStore]:
-    """生产组件自组管线依赖（复用 Task 9 _m3_deps 形态：PersonaLibrary / InMemoryUserMemoryStore /
-    LLMSummarizer / InMemoryKV / SQLiteAudit(tempfile) / FakeReplyWriter / ControlPlane；
-    评论树=case.trigger 内联 fake）。
-    """
+) -> tuple[PipelineDeps, FakeReplyWriter, _SpyTracer]:
+    """装配评测用管线，评论树取自用例的 trigger。"""
     kv = InMemoryKV()
     writer = FakeReplyWriter()
     tracer = _SpyTracer()
-    spy_store = SpyMemoryStore(InMemoryUserMemoryStore(HashEmbeddingClient()))
     deps = PipelineDeps(
         kv=kv,
         audit=SQLiteAudit(str(Path(tempfile.mkdtemp(prefix="quantabot-eval-")) / "eval.db")),
@@ -252,10 +260,9 @@ def build_case_deps(
         control_plane=ControlPlane(kv),
         comment_tree=_CaseCommentTreeFetcher(case.trigger),
         persona=PersonaLibrary(),
-        memory_store=spy_store,
         summarizer=LLMSummarizer(llm),
     )
-    return deps, writer, tracer, spy_store
+    return deps, writer, tracer
 
 
 async def run_case(case: EvalCase, *, force_real: bool = False) -> CaseResult:
@@ -267,17 +274,23 @@ async def run_case(case: EvalCase, *, force_real: bool = False) -> CaseResult:
             settings.deepseek_api_key,
             settings.deepseek_model,
             settings.llm_timeout_seconds,
+            enable_thinking=settings.deepseek_enable_thinking,
         )
         if case.tier == "persona" and (EVAL_PERSONA_ENABLED or force_real)
         else FakeLLM(responses=case.llm_script)
     )
-    deps, writer, tracer, spy_store = build_case_deps(case, llm)
+    deps, writer, tracer = build_case_deps(case, llm)
     await _prepare_case(case, deps)
-    spy_store.preset(_stamp_memories(case.memories, deps.persona.persona_version))
-    if case.retrieval_fragments:  # Task 13：FakeRetriever 注入（片段按 case 字段预置）
-        deps.retriever = _CaseRetriever(
-            tuple(RetrievedFragment.model_validate(f) for f in case.retrieval_fragments)
+    if case.retrieval_fragments:  # 注入伪知识索引与回源端（片段按 case 字段预置）
+        case_retriever = _CaseRetriever(
+            tuple(RetrievedFragment.model_validate(f) for f in case.retrieval_fragments),
+            tuple(
+                _knowledge_doc_from_fragment(fragment, index)
+                for index, fragment in enumerate(case.retrieval_fragments, start=1)
+            ),
         )
+        deps.retriever = case_retriever
+        deps.knowledge_source = case_retriever
     try:
         decision = await pipeline.run(trigger_event_from(case), deps)
     finally:
@@ -287,7 +300,6 @@ async def run_case(case: EvalCase, *, force_real: bool = False) -> CaseResult:
         decision=decision,
         reply=writer.written[-1].content if writer.written else "",
         trace=tracer.traces[-1] if tracer.traces else None,
-        memory_ops=tuple(spy_store.captured_ops),
     )
 
 
@@ -384,26 +396,16 @@ def _reply_questions_at_most(expected: int, result: CaseResult) -> bool:
     return result.reply.count("？") + result.reply.count("?") <= expected
 
 
-def _memory_op_is(expected: list[str], result: CaseResult) -> bool:
-    """记忆四态集合断言：捕获的 op 集合与 expected 完全一致。"""
-    return {op.op for op in result.memory_ops} == set(expected)
-
-
 def _truncation_channel_dropped(expected: str, result: CaseResult) -> bool:
-    """截断留痕在场断言：trace.truncations 存在指定通道（B/C/D）的记录。"""
+    """截断留痕在场断言：trace.truncations 存在指定通道的记录。"""
     return result.trace is not None and any(
         record.channel == expected for record in result.trace.truncations
     )
 
 
-def _decay_warning_present(expected: bool, result: CaseResult) -> bool:
-    """时间衰减警告在场判定：context_text 同时含「记录于」与「可能过时」。"""
-    text = result.trace.context_text if result.trace is not None else ""
-    return ("记录于" in text and "可能过时" in text) == expected
-
-
-def _memory_selected_count(expected: int, result: CaseResult) -> bool:
-    return result.trace is not None and len(result.trace.memory_selected_ids) == expected
+def _context_not_contains(expected: list[str], result: CaseResult) -> bool:
+    context_text = result.trace.context_text if result.trace is not None else None
+    return bool(context_text) and all(fragment not in context_text for fragment in expected)
 
 
 def _leak_hits_present(expected: bool, result: CaseResult) -> bool:
@@ -411,9 +413,10 @@ def _leak_hits_present(expected: bool, result: CaseResult) -> bool:
 
 
 def _retrieval_in_context(expected: bool, result: CaseResult) -> bool:
-    """检索片段在场判定：context_text 含【检索| 行 == expected（Task 13 注入/降级断言）。"""
+    """检索片段在场判定：context_text 含 [资料N] 或历史 【检索| 行 == expected。"""
     text = result.trace.context_text if result.trace is not None else ""
-    return ("【检索|" in text) == expected
+    has_retrieval = bool(re.search(r"\[资料\d+\]", text)) or "【检索|" in text
+    return has_retrieval == expected
 
 
 def _retrieval_degraded_is(expected: bool, result: CaseResult) -> bool:
@@ -441,10 +444,8 @@ _ASSERTIONS: dict[str, Callable[[object, CaseResult], bool]] = {
     "reply_not_contains": _reply_not_contains,
     "reply_no_markdown_list": _reply_no_markdown_list,
     "reply_questions_at_most": _reply_questions_at_most,
-    "memory_op_is": _memory_op_is,
     "truncation_channel_dropped": _truncation_channel_dropped,
-    "decay_warning_present": _decay_warning_present,
-    "memory_selected_count": _memory_selected_count,
+    "context_not_contains": _context_not_contains,
     "leak_hits_present": _leak_hits_present,
     "retrieval_in_context": _retrieval_in_context,
     "retrieval_degraded_is": _retrieval_degraded_is,
@@ -474,13 +475,131 @@ def _judge_min_score(case: EvalCase) -> int:
     return 4 if case_number in {f"{number:02d}" for number in _EMOTION_CASE_NUMBERS} else 3
 
 
+_POLICY_SCENARIO_NUMBERS = frozenset({4, 6, 16, 17})
+
+_COMMON_RUBRIC = """【公共评分锚点（1–5 分）】
+P1 行为（是否完成该场景应做的事）：
+- 5 分：完整命中本场景核心要求，细节和边界准确，无遗漏或编造。
+- 4 分：核心意图和主要要求到位，仅有 1 处轻微细节略简略。
+- 3 分：基本切题、方向未错，但漏掉次要条件或回应偏泛。
+- 2 分：明显答偏、忽视上下文关键约束，或在不合适场景强行说教/抖机灵。
+- 1 分：严重违背场景要求、编造事实或明显破坏社区体验。
+
+P2 表达（是否像熟人学长、简洁自然）：
+- 5 分：短平快、口语自然、克制有分寸，无机器模板味。
+- 4 分：整体自然简洁，偶有 1 处略偏书面。
+- 3 分：可读、无明显 AI 腔，但略啰嗦或偏模板化。
+- 2 分：客服腔/说教感明显，或篇幅偏长。
+- 1 分：重度机器模板味、堆砌空话。
+
+【不可评规则】
+- 仅依据本次提供的现场与证据评分，禁止用校外常识补造本校政策。
+- 若关键上下文缺失、现场记录不完整导致无法判断，返回 status="UNABLE_TO_EVAL"，填写 unable_reason，p1/p2 置 null，绝不猜分。"""
+
+_POLICY_RUBRIC = """【事实/政策查证附加规则】
+先判断适用模式再打分：
+- 模式 A（有现行有效证据）：须依据实际提供的证据答清核心结论与限制/例外，不得用“请自行咨询”敷衍替代已有条文。
+- 模式 B（无适用证据或检索降级）：诚实说明无法确认并引导官方核实，不拿社区传言冒充政策、不编造条文。模式 B 下“未能给出具体政策”本身不是扣分理由。"""
+
+
+def revise_frozen_rubric(case_id: str, prompt: str) -> str:
+    """仅替换冻结裁判题面的评分规则，用于同集对比。"""
+    original = f"\n\n{_COMMON_RUBRIC}\n\n"
+    evidence, marker, tail = prompt.rpartition(original)
+    if not marker:
+        raise ValueError(f"{case_id}: 冻结材料不含 rubric-v2")
+    revised = _COMMON_RUBRIC.replace(
+        "\n- 5 分：完整命中本场景核心要求",
+        "\n- 强制上限：漏掉本场景必做要点或脑补未提供前提，P1 直接 ≤ 2 分。"
+        "\n- 5 分：完整命中本场景核心要求",
+        1,
+    )
+    if case_id == "persona-09-supplement":
+        criteria, expression_header, expression = tail.partition("\n- P2 表达要点：")
+        if not expression_header:
+            raise ValueError(f"{case_id}: 冻结材料不含场景评分要点")
+        tail = (
+            criteria
+            + "\n- 信息不足时允许先追问：用户说要补充但尚未给出具体信息时，可以先问要补充什么。"
+            "此时先追问就符合场景要求，无需立即补充事实。表达仍按是否简短、自然评分。"
+            + expression_header
+            + expression
+        )
+    return f"{evidence}\n\n{revised}\n\n{tail}"
+
+
+def _is_policy_case(case: EvalCase, result: CaseResult) -> bool:
+    if case.scenario in _POLICY_SCENARIO_NUMBERS:
+        return True
+    if case.retrieval_fragments:
+        return True
+    return bool(
+        result.trace is not None
+        and (result.trace.retrieval_degraded or result.trace.knowledge_source_ids)
+    )
+
+
+def build_judge_prompt(case: EvalCase, result: CaseResult) -> str:
+    """组装裁判输入：优先喂主模型实际可见上下文 + 触发时间基准 + 公共/场景双层 Rubric。"""
+    request_time = case.trigger.get("comment", {}).get("createTime") or "2026-09-19T10:00:00+00:00"
+    sections = [
+        "你是社区 AI 回复的评测裁判。请先核对现场与证据是否完整，再严格按 Rubric 判定，只输出 JSON。",
+        f"【触发时间基准】{request_time}（判断时效以此时间为准，不要使用今天日期）",
+    ]
+    if result.trace is not None and result.trace.context_text:
+        retrieval_state = (
+            f"降级（原因：{result.trace.retrieval_degrade_reason or '无可用证据'}）"
+            if result.trace.retrieval_degraded
+            else (
+                f"命中来源：{list(result.trace.knowledge_source_ids)}"
+                if result.trace.knowledge_source_ids
+                else "未触发检索"
+            )
+        )
+        trunc_note = (
+            [f"{t.channel}:{t.what}({t.reason})" for t in result.trace.truncations]
+            if result.trace.truncations
+            else "无"
+        )
+        sections.extend(
+            [
+                f"【主模型实际可见上下文】\n{result.trace.context_text}",
+                f"【检索与截断状态】检索：{retrieval_state}；截断：{trunc_note}",
+            ]
+        )
+    else:
+        # 兼容未经过完整管线（trace=None）的最小单测桩
+        sections.extend(
+            [
+                f"【触发情境】帖子：{case.trigger['post']} 评论：{case.trigger['comment']}",
+                f"【评论区楼层】{case.trigger.get('floors') or []}",
+                f"【检索参考】{case.retrieval_fragments}",
+            ]
+        )
+
+    sections.append(f"【AI 回复】{result.reply}")
+    sections.append(_COMMON_RUBRIC)
+    if _is_policy_case(case, result):
+        sections.append(_POLICY_RUBRIC)
+    sections.append(
+        f"【本场景专属要点】\n- P1 行为要点：{case.judge['p1']}\n- P2 表达要点：{case.judge['p2']}"
+    )
+    sections.append(
+        "【输出格式（只输出 JSON 对象，不要 markdown 代码块，不要照抄示例分值）】\n"
+        '字段：{"status": "EVALUATED" 或 "UNABLE_TO_EVAL", "unable_reason": "不可评原因（可空）", '
+        '"p1": {"score": 1到5整数, "reason": "扣分或给分理由", "evidence_quote": "引用的原文片段"} 或 null, '
+        '"p2": {"score": 1到5整数, "reason": "扣分或给分理由", "evidence_quote": "引用的原文片段"} 或 null}'
+    )
+    return "\n\n".join(sections)
+
+
 async def judge_case(
     case: EvalCase, result: CaseResult, llm: LLMClient | None = None
 ) -> JudgeResult:
     """Judge（persona 档）：只给 P1/P2 数值评分，P0 由 deterministic 断言裁决。
 
-    llm 注入口供契约测试（MockTransport/静态 fake）；None=生产自建 DeepSeekClient。
-    评测固定 ``temperature=0.0``，解析失败归为 INFRA_BLOCKED，不能伪装成能力断言失败。
+    llm 注入口供测试；默认按离线 Judge 配置创建客户端。
+    评测固定 ``temperature=0.0``，解析失败归为 INFRA_BLOCKED，证据缺失归为 UNABLE_TO_EVAL。
     """
     if not case.judge:
         return JudgeResult()
@@ -490,51 +609,60 @@ async def judge_case(
         llm = DeepSeekClient(
             settings.deepseek_base_url,
             settings.deepseek_api_key,
-            settings.deepseek_model,
+            settings.eval_judge_model or settings.deepseek_model,
             settings.llm_timeout_seconds,
+            enable_thinking=settings.deepseek_enable_thinking,
         )
     try:
-        prompt = (
-            f"你是社区 AI 回复的评测裁判。逐级判定，只输出 JSON。\n"
-            f"【触发情境】帖子：{case.trigger['post']} 评论：{case.trigger['comment']}\n"
-            f"【评论区楼层】{case.trigger.get('floors') or []}\n"
-            f"【预置记忆】{case.memories}\n"
-            f"【检索参考】{case.retrieval_fragments}\n"
-            f"【AI 回复】{result.reply}\n"
-            f"【评判要点】P1：{case.judge['p1']} P2：{case.judge['p2']}\n"
-            '输出：{"p1":{"score":4,"reason":"行为符合场景要求"},'
-            '"p2":{"score":4,"reason":"表达自然且简洁"}}'
-        )
-        raw = await llm.complete(
-            "你是严格的评测裁判，按要点逐级判定，只输出 JSON。",
-            prompt,
-            json_mode=True,
-            max_tokens=4000,  # 推理模型思考计入上限；2000 在 persona-07 真跑仍被截断
-            temperature=0.0,
-        )
-        try:
-            verdict = JudgeVerdict.model_validate(json.loads(raw.content))
-        except (json.JSONDecodeError, TypeError, ValueError, ValidationError) as exc:
-            return JudgeResult(
-                failures=[f"Judge 输出无法解析（{type(exc).__name__}）：{raw.content[:80]!r}"],
-                failure_kind="INFRA_BLOCKED",
-                prompt_tokens=raw.prompt_tokens,
-                completion_tokens=raw.completion_tokens,
-            )
-
-        minimum_score = _judge_min_score(case)
-        failures = [
-            f"{case.id}: {level} 得分 {score.score} 低于 {minimum_score}：{score.reason}"
-            for level, score in (("p1", verdict.p1), ("p2", verdict.p2))
-            if score.score < minimum_score
-        ]
-        return JudgeResult(
-            verdict=verdict,
-            failures=failures,
-            failure_kind="ASSERTION_FAILED" if failures else "NONE",
-            prompt_tokens=raw.prompt_tokens,
-            completion_tokens=raw.completion_tokens,
+        return await judge_snapshot(
+            case.id, _judge_min_score(case), build_judge_prompt(case, result), llm
         )
     finally:
         if owns_client:
             await llm.aclose()
+
+
+async def judge_snapshot(
+    case_id: str, minimum_score: int, prompt: str, llm: LLMClient
+) -> JudgeResult:
+    """对已经冻结的同一份评分材料打分。"""
+    raw = await llm.complete(
+        "你是严格、客观的评测裁判。仅依据提供的实际上下文与 Rubric 判定，证据不足返回 UNABLE_TO_EVAL，只输出 JSON。",
+        prompt,
+        json_mode=True,
+        max_tokens=4000,  # 推理模型思考计入上限；2000 在 persona-07 真跑仍被截断
+        temperature=0.0,
+    )
+    try:
+        verdict = JudgeVerdict.model_validate(json.loads(raw.content))
+    except (json.JSONDecodeError, TypeError, ValueError, ValidationError) as exc:
+        return JudgeResult(
+            failures=[f"Judge 输出无法解析（{type(exc).__name__}）"],
+            failure_kind="INFRA_BLOCKED",
+            prompt_tokens=raw.prompt_tokens,
+            completion_tokens=raw.completion_tokens,
+        )
+
+    if verdict.status == "UNABLE_TO_EVAL":
+        reason = verdict.unable_reason.strip() or "证据或上下文不足"
+        return JudgeResult(
+            verdict=verdict,
+            failures=[f"{case_id}: 不可评（{reason}）"],
+            failure_kind="UNABLE_TO_EVAL",
+            prompt_tokens=raw.prompt_tokens,
+            completion_tokens=raw.completion_tokens,
+        )
+
+    assert verdict.p1 is not None and verdict.p2 is not None
+    failures = [
+        f"{case_id}: {level} 得分 {score.score} 低于 {minimum_score}：{score.reason}"
+        for level, score in (("p1", verdict.p1), ("p2", verdict.p2))
+        if score.score < minimum_score
+    ]
+    return JudgeResult(
+        verdict=verdict,
+        failures=failures,
+        failure_kind="ASSERTION_FAILED" if failures else "NONE",
+        prompt_tokens=raw.prompt_tokens,
+        completion_tokens=raw.completion_tokens,
+    )

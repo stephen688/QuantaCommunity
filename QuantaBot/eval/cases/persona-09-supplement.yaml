@@ -4,7 +4,6 @@ scenario: 9
 scenario_name: 被@补一手
 mode: 生活玩梗
 tier: persona
-memories: []
 trigger:
   post: { postId: 10009, userId: 17, title: 校园打印店避坑, content: 楼主说校门口打印店晚上十点关门，建议大家别太晚去。有人知道还有没有别的信息，帮忙补一手。 }
   comment: { commentId: 9109, userId: 42, content: "@框框 我补充一个信息，看看有没有遗漏" }

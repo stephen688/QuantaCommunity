@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 import quanta_bot.server as server
-from quanta_bot.infra.content_sync import FakeContentSource
+from quanta_bot.infra.content_sync import KnowledgeSyncBusy, KnowledgeSyncResult
 from quanta_bot.infra.kv import InMemoryKV
 from quanta_bot.infra.settings import Settings
 from quanta_bot.server import create_app
@@ -107,8 +107,10 @@ async def test_main_service_health_probe_uses_non_erroring_history_endpoint(
     )
 
 
-def test_lifespan_initializes_rag_content_collection(tmp_path, monkeypatch) -> None:
-    """Runtime 启动时同时初始化用户记忆与 RAG 内容 collection。"""
+def test_lifespan_starts_runtime_without_initializing_preference_collection(
+    tmp_path, monkeypatch
+) -> None:
+    """服务启动不能再初始化旧偏好集合。"""
 
     class _CollectionStub:
         def __init__(self) -> None:
@@ -118,11 +120,10 @@ def test_lifespan_initializes_rag_content_collection(tmp_path, monkeypatch) -> N
             self.dims.append(dim)
 
     memory = _CollectionStub()
-    content = _CollectionStub()
+    starts = []
     runtime = SimpleNamespace(
         deps=SimpleNamespace(memory_store=memory),
-        rag=SimpleNamespace(index=content),
-        start=lambda: None,
+        start=lambda: starts.append(True),
         aclose=lambda: _aclose(),
     )
 
@@ -140,8 +141,8 @@ def test_lifespan_initializes_rag_content_collection(tmp_path, monkeypatch) -> N
     with TestClient(create_app(settings)):
         pass
 
-    assert memory.dims == [384]
-    assert content.dims == [384]
+    assert memory.dims == []
+    assert starts == [True]
 
 
 def test_admin_ingest_requires_token_and_returns_upsert_delete_counts(
@@ -149,21 +150,21 @@ def test_admin_ingest_requires_token_and_returns_upsert_delete_counts(
 ) -> None:
     """管理端点校验可选 token，并分别返回写入与墓碑删除条数。"""
 
-    class _IndexStub:
-        def __init__(self) -> None:
-            self.docs = []
+    class Worker:
+        calls = 0
 
-        async def upsert_docs(self, docs) -> int:
-            self.docs.extend(docs)
-            return len(docs)
+        async def run_once(self):
+            self.calls += 1
+            if self.calls > 1:
+                raise KnowledgeSyncBusy("知识同步正在进行")
+            return KnowledgeSyncResult(added=5, updated=3, removed=2)
 
     async def _aclose() -> None:
         return None
 
-    index = _IndexStub()
+    worker = Worker()
     runtime = SimpleNamespace(
-        deps=SimpleNamespace(memory_store=SimpleNamespace()),
-        rag=SimpleNamespace(source=FakeContentSource(), index=index),
+        rag=worker,
         start=lambda: None,
         aclose=lambda: _aclose(),
     )
@@ -181,6 +182,8 @@ def test_admin_ingest_requires_token_and_returns_upsert_delete_counts(
             headers={"Authorization": "Bearer ingest-secret"},
         )
 
+        busy = client.post("/admin/ingest", headers={"Authorization": "Bearer ingest-secret"})
     assert response.status_code == 200
-    assert response.json() == {"ingested": 8, "deleted": 0}
-    assert len(index.docs) == 8
+    assert response.json() == {"ingested": 8, "added": 5, "updated": 3, "deleted": 2}
+    assert busy.status_code == 409
+    assert worker.calls == 2

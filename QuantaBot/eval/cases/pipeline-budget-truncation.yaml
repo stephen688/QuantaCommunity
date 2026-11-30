@@ -7,7 +7,6 @@ scenario: 0
 scenario_name: 超预算必截断（总装行为）
 mode: 专业答疑
 tier: pipeline
-memories: []
 trigger:
   post:
     postId: 2001

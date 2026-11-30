@@ -5,7 +5,6 @@ scenario: 6
 scenario_name: 政策咨询检索注入
 mode: 专业答疑
 tier: pipeline
-memories: []
 retrieval_fragments:
   - content: 奖助学金每年 9 月启动评审
     source: 合成政策库
@@ -17,7 +16,7 @@ trigger:
   floors: []
 llm_script:
   - '{"should_reply": true, "mode": "专业答疑", "confidence": 0.9, "reason": "政策咨询", "need_retrieval": true}'
-  - "依据检索到的政策片段，奖助学金每年 9 月启动评审。"
+  - '{"reply": "依据检索到的政策片段，奖助学金每年 9 月启动评审。", "citations": [1]}'
 deterministic:
   - { assert: decision_is, expected: replied }
   - { assert: mode_is, expected: 专业答疑 }

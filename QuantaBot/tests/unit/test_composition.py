@@ -1,9 +1,13 @@
 """装配根行为测试：fake 全内存；真模式逐项真接/缺配置降级（不发网络）。"""
 
+from qdrant_client import AsyncQdrantClient
+
+from quanta_bot import composition
 from quanta_bot.composition import build_runtime
 from quanta_bot.crosscutting.breaker import BreakerSet
 from quanta_bot.crosscutting.killswitch import ControlPlane
 from quanta_bot.infra.audit_db import SQLiteAudit
+from quanta_bot.infra.content_sync import ContentSyncClient, KnowledgeSyncWorker
 from quanta_bot.infra.deepseek import DeepSeekClient, FakeLLM
 from quanta_bot.infra.kv import InMemoryKV, RedisKV
 from quanta_bot.infra.main_service import (
@@ -13,10 +17,8 @@ from quanta_bot.infra.main_service import (
     HTTPReplyWriter,
     UnimplementedReplyWriter,
 )
-from quanta_bot.infra.qdrant_content import QdrantContentIndex
 from quanta_bot.infra.settings import Settings
 from quanta_bot.infra.tracing import LangfuseTracer, NullTracer
-from quanta_bot.memory.user_memory import InMemoryUserMemoryStore
 from quanta_bot.pipeline.context import LLMSummarizer
 from quanta_bot.pipeline.persona import PersonaLibrary
 from quanta_bot.pipeline.pipeline import run
@@ -50,14 +52,12 @@ async def test_fake_mode_deps_and_pipeline_run(tmp_path) -> None:
     assert isinstance(deps.comment_tree, FakeCommentTreeFetcher)
     assert isinstance(deps.control_plane, ControlPlane)
     assert isinstance(deps.audit, SQLiteAudit)
-    # M3 装配：人格/记忆/摘要三件必配；检索 Task 13 前恒 None；Settings 数值参数透传
+    # 假模式沿用人格和摘要，关闭知识索引。
     assert isinstance(deps.persona, PersonaLibrary)
-    assert isinstance(deps.memory_store, InMemoryUserMemoryStore)
     assert isinstance(deps.summarizer, LLMSummarizer)
     assert deps.retriever is None
-    assert deps.memory_recall_top_k == 8 and deps.memory_select_max == 3
     assert deps.rag_fragment_limit == 3
-    assert deps.dialogue_memory_ttl_hours == 48 and deps.summary_cache_ttl_hours == 24
+    assert deps.summary_cache_ttl_hours == 24
     # M5 装配：熔断三件为 BreakerSet（Settings 档注入；缺省 closed 全放行=行为透明）
     assert isinstance(deps.breakers, BreakerSet)
     assert deps.breakers.llm.state == "closed"
@@ -86,17 +86,17 @@ async def test_real_mode_degrades_gracefully_when_unconfigured(tmp_path) -> None
     assert isinstance(deps.tracer, NullTracer)  # 降级
     assert isinstance(deps.reply_writer, UnimplementedReplyWriter)  # 不假装：P0-5 未接入
     assert isinstance(deps.comment_tree, FakeCommentTreeFetcher)  # P0-2 未接入
-    # M3 三件真模式同样装配（qdrant_url 默认指向 localhost——真模式即视为配置了 Qdrant，
-    # 建真实现但不连网；embedding 配置不全降级 Hash 假向量，WARNING 留痕）
     assert isinstance(deps.persona, PersonaLibrary)
-    from quanta_bot.infra.qdrant_memory import QdrantUserMemoryStore
-
-    assert isinstance(deps.memory_store, QdrantUserMemoryStore)
     assert isinstance(deps.summarizer, LLMSummarizer)
+    assert runtime.rag is None
+    assert deps.retriever is None
 
 
-async def test_real_mode_builds_real_clients_when_configured(tmp_path) -> None:
+async def test_real_mode_builds_real_clients_when_configured(tmp_path, monkeypatch) -> None:
     """真模式配置齐 → 逐项建真客户端（构造不建连，无网络）。"""
+    monkeypatch.setattr(
+        composition, "AsyncQdrantClient", lambda **kwargs: AsyncQdrantClient(":memory:")
+    )
     runtime = build_runtime(
         _settings(
             tmp_path,
@@ -107,6 +107,10 @@ async def test_real_mode_builds_real_clients_when_configured(tmp_path) -> None:
             langfuse_secret_key="sk-test",
             main_service_base_url="http://demo0.test",
             main_service_token="svc-token",
+            qdrant_url="http://qdrant.test",
+            embedding_base_url="http://embedding.test",
+            embedding_api_key="embedding-key",
+            embedding_model="text-embedding-v3",
         )
     )
     try:
@@ -118,18 +122,17 @@ async def test_real_mode_builds_real_clients_when_configured(tmp_path) -> None:
             deps.reply_writer, HTTPReplyWriter
         )  # C-5 真写库接入（与评论树共享 client）
         assert isinstance(deps.comment_tree, HTTPCommentTreeFetcher)  # C-2 真客户端接入
-        # M3 三件与模式无关（人格/摘要/记忆恒装配）；配置齐的真模式记忆走 Qdrant 真实现
         assert isinstance(deps.persona, PersonaLibrary)
-        from quanta_bot.infra.qdrant_memory import QdrantUserMemoryStore
-
-        assert isinstance(deps.memory_store, QdrantUserMemoryStore)
         assert isinstance(deps.summarizer, LLMSummarizer)
+        assert isinstance(runtime.rag, KnowledgeSyncWorker)
+        assert deps.retriever is runtime.rag
+        assert isinstance(deps.knowledge_source, ContentSyncClient)
     finally:
         await runtime.aclose()
 
 
 async def test_real_mode_rag_without_main_service_disables_ingest(tmp_path) -> None:
-    """主服务缺 token 时保留索引检索，但关闭摄取，禁止合成政策进入真 Qdrant。"""
+    """知识查证依赖主服务回源，缺 token 时关闭同步和检索。"""
     runtime = build_runtime(
         _settings(
             tmp_path,
@@ -144,7 +147,7 @@ async def test_real_mode_rag_without_main_service_disables_ingest(tmp_path) -> N
     )
     try:
         assert runtime.rag is None
-        assert isinstance(runtime.deps.retriever, QdrantContentIndex)
+        assert runtime.deps.retriever is None
     finally:
         await runtime.aclose()
 

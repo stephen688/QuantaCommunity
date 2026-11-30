@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1600px; height: 900px; overflow: hidden;
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    background-color: #FCF9F2;
+    background-image:
+      linear-gradient(to right, rgba(30, 58, 95, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(30, 58, 95, 0.055) 1px, transparent 1px);
+    background-size: 28px 28px;
+    color: #162B49;
+    padding: 32px 42px 26px;
+    display: flex; flex-direction: column;
+  }
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 18px;
+  }
+  .title-wrap h1 { font-size: 32px; font-weight: 800; color: #162B49; }
+  .title-wrap p { font-size: 17px; color: #475569; margin-top: 5px; }
+  .sys-pill {
+    background: #F5F3FF; border: 2px solid #5B21B6; border-radius: 14px;
+    padding: 10px 18px; font-size: 16px; color: #4C1D95; font-weight: 800;
+  }
+
+  .main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 242px 42px 206px 52px 1fr 48px 272px;
+    align-items: center;
+  }
+
+  /* Col 1: Raw Input */
+  .input-box {
+    background: #FFFFFF; border: 2.5px solid #1E3A5F; border-radius: 20px;
+    padding: 18px 16px; display: flex; flex-direction: column; gap: 11px;
+    box-shadow: 0 5px 0 rgba(30,58,95,0.10);
+  }
+  .col-title {
+    font-size: 20px; font-weight: 800; color: #162B49; text-align: center;
+    padding-bottom: 8px; border-bottom: 2px dashed #CBD5E1;
+  }
+  .raw-item {
+    border: 2px solid #1E3A5F; border-radius: 12px; padding: 10px 12px;
+    background: #F8FAFC;
+  }
+  .raw-item b { display: block; font-size: 16.5px; color: #162B49; }
+  .raw-item span { font-size: 13.5px; color: #475569; font-weight: 600; }
+  .raw-know { background: #ECFDF5; border-color: #047857; }
+  .raw-trig { background: #1E3A5F; }
+  .raw-trig b { color: #FFFFFF; }
+  .raw-trig span { color: #DBEAFE; }
+
+  /* Col 2: Decision Gate */
+  .gate-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  .gate-card {
+    width: 204px;
+    background: #FFFBEB; border: 3px solid #D97706; border-radius: 20px;
+    padding: 20px 12px; text-align: center;
+    box-shadow: 0 6px 0 rgba(217, 119, 6, 0.16);
+  }
+  .gate-tag {
+    display: inline-block; background: #D97706; color: #FFFFFF;
+    font-size: 13px; font-weight: 800; padding: 3px 10px; border-radius: 999px;
+    margin-bottom: 10px;
+  }
+  .gate-card h2 { font-size: 20px; font-weight: 800; color: #92400E; line-height: 1.38; }
+  .gate-card p { font-size: 14px; color: #78350F; font-weight: 700; margin-top: 8px; line-height: 1.45; }
+
+  /* Col 3: Two Branches */
+  .branches {
+    display: flex; flex-direction: column; gap: 22px; height: 100%; justify-content: center;
+  }
+  .branch {
+    border: 2.5px solid #1E3A5F; border-radius: 20px; padding: 18px 20px;
+    box-shadow: 0 5px 0 rgba(30,58,95,0.10);
+  }
+  .branch-no { background: #ECFDF5; }
+  .branch-yes { background: #EFF6FF; }
+
+  .br-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .br-title { font-size: 21px; font-weight: 800; color: #162B49; display: flex; align-items: center; gap: 10px; }
+  .pill-green { background: #047857; color: #FFFFFF; font-size: 14px; font-weight: 800; padding: 4px 12px; border-radius: 999px; }
+  .pill-blue { background: #1D4ED8; color: #FFFFFF; font-size: 14px; font-weight: 800; padding: 4px 12px; border-radius: 999px; }
+  .br-sub { font-size: 14.5px; font-weight: 700; color: #475569; }
+
+  .row-steps { display: flex; align-items: stretch; gap: 10px; }
+  .s-card {
+    flex: 1; background: #FFFFFF; border: 2px solid #1E3A5F; border-radius: 14px;
+    padding: 12px 13px; display: flex; flex-direction: column; justify-content: center;
+  }
+  .s-card > b { font-size: 17px; color: #162B49; margin-bottom: 5px; display: block; }
+  .s-card p { font-size: 14.5px; color: #334155; font-weight: 600; line-height: 1.45; }
+  .s-card p b { color: #162B49; font-weight: 800; }
+  .s-arrow { display: flex; align-items: center; font-size: 24px; font-weight: 900; color: #1E3A5F; }
+
+  .s-highlight { background: #D1FAE5; border-color: #047857; }
+  .s-warn { background: #FFFBEB; border-color: #D97706; }
+
+  .fallback-strip {
+    margin-top: 12px; background: #FEF2F2; border: 2px dashed #DC2626; border-radius: 12px;
+    padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    font-size: 14.5px; font-weight: 700; color: #991B1B;
+  }
+  .fb-badge {
+    background: #DC2626; color: #FFFFFF; font-size: 13px; font-weight: 800;
+    padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+  }
+
+  /* Col 4: Final Assembled Order */
+  .out-box {
+    background: #FFFFFF; border: 2.5px solid #1E3A5F; border-radius: 20px;
+    padding: 18px 16px; display: flex; flex-direction: column; gap: 9px;
+    box-shadow: 0 5px 0 rgba(30,58,95,0.10);
+  }
+  .out-cap {
+    background: #1E3A5F; color: #FFFFFF; border-radius: 10px;
+    padding: 7px 10px; text-align: center; font-size: 15px; font-weight: 800;
+    margin-bottom: 4px;
+  }
+  .slot {
+    border: 2px solid #1E3A5F; border-radius: 12px; padding: 10px 12px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .slot-num {
+    width: 26px; height: 26px; border-radius: 999px; background: #1E3A5F; color: #FFFFFF;
+    font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .slot-txt b { display: block; font-size: 16px; color: #162B49; }
+  .slot-txt span { font-size: 13.5px; color: #475569; font-weight: 600; }
+  .sl-1 { background: #E0F2FE; }
+  .sl-2 { background: #FEF3C7; border-color: #D97706; }
+  .sl-3 { background: #DBEAFE; }
+  .sl-4 { background: #D1FAE5; border-color: #047857; }
+  .sl-5 { background: #1E3A5F; }
+  .sl-5 .slot-num { background: #FFFFFF; color: #1E3A5F; }
+  .sl-5 .slot-txt b { color: #FFFFFF; }
+  .sl-5 .slot-txt span { color: #DBEAFE; }
+
+  .footer-note {
+    margin-top: 14px; text-align: center; font-size: 15.5px; font-weight: 700; color: #475569;
+  }
+  .footer-note b { color: #162B49; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <h1>上下文什么时候压缩？怎么压？怎么借预算？</h1>
+      <p>一张决策流程图看懂：7,000 字符是压缩开关，12,000 字符是总天花板，顺序固定不乱套</p>
+    </div>
+    <div class="sys-pill">System Prompt（指令记忆）独立在外 · 永远不压缩</div>
+  </div>
+
+  <div class="main">
+    <!-- 1. Raw Materials -->
+    <div class="input-box">
+      <div class="col-title">捞回来的原始材料</div>
+      <div class="raw-item">
+        <b>主帖原文</b>
+        <span>主站多级缓存读取</span>
+      </div>
+      <div class="raw-item">
+        <b>同链更早上文</b>
+        <span>第 4 条及更早（若有）</span>
+      </div>
+      <div class="raw-item">
+        <b>同链最近 3 条上文</b>
+        <span>只缓 ID · 正文回查 MySQL</span>
+      </div>
+      <div class="raw-item raw-trig">
+        <b>本次触发评论</b>
+        <span>直查 MySQL · 绝不压缩</span>
+      </div>
+      <div class="raw-item raw-know">
+        <b>可查证资料（不压缩）</b>
+        <span>最多 3 份 · 政策优先占位</span>
+      </div>
+    </div>
+
+    <!-- Arrow 1->2 -->
+    <svg width="46" height="60" viewBox="0 0 46 60">
+      <line x1="0" y1="30" x2="36" y2="30" stroke="#1E3A5F" stroke-width="3"/>
+      <polygon points="44,30 33,23 33,37" fill="#1E3A5F"/>
+    </svg>
+
+    <!-- 2. Decision Gate -->
+    <div class="gate-wrap">
+      <div class="gate-card">
+        <span class="gate-tag">压缩触发开关</span>
+        <h2>短期材料<br>&gt; 7,000 字符？</h2>
+        <p>算总账：<br>主帖 + 同链上文<br>+ 触发评论</p>
+      </div>
+    </div>
+
+    <!-- Arrow 2->3 Split -->
+    <svg width="52" height="540" viewBox="0 0 52 540">
+      <path d="M 0 270 L 24 270 L 24 115 L 42 115" fill="none" stroke="#047857" stroke-width="3"/>
+      <polygon points="50,115 39,108 39,122" fill="#047857"/>
+      <text x="4" y="112" font-size="15" font-weight="800" fill="#047857">否</text>
+
+      <path d="M 24 270 L 24 395 L 42 395" fill="none" stroke="#1D4ED8" stroke-width="3"/>
+      <polygon points="50,395 39,388 39,402" fill="#1D4ED8"/>
+      <text x="4" y="392" font-size="15" font-weight="800" fill="#1D4ED8">是</text>
+    </svg>
+
+    <!-- 3. Two Execution Branches -->
+    <div class="branches">
+      <!-- Top Branch: NO Compression -->
+      <div class="branch branch-no">
+        <div class="br-head">
+          <div class="br-title"><span class="pill-green">不压缩 · ≤ 7,000</span> 保留全文，顺手借空闲额度给政策</div>
+          <span class="br-sub">省钱 · 零额外延迟</span>
+        </div>
+        <div class="row-steps">
+          <div class="s-card">
+            <b>1. 短期全留原文</b>
+            <p>主帖 + 同链上文 + 触发评论原样放行，<b>不调摘要模型</b>。</p>
+          </div>
+          <div class="s-arrow">→</div>
+          <div class="s-card s-highlight" style="flex:1.45;">
+            <b>2. 动态借用预算（核心亮点）</b>
+            <p>如果命中<b>政策查证</b>，把短期没用完的空闲额度借给资料：预算从 <b>1,000 → 最高 2,500 字符</b>，保例外条款不断章取义；没查政策仍用常态 1,000。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Branch: YES Compression -->
+      <div class="branch branch-yes">
+        <div class="br-head">
+          <div class="br-title"><span class="pill-blue">触发深链压缩 · &gt; 7,000</span> 保近压远，稳锁 7,000 内</div>
+          <span class="br-sub">资料保持常态 1,000 字符</span>
+        </div>
+        <div class="row-steps">
+          <div class="s-card">
+            <b>1. 先保核心不丢</b>
+            <p><b>触发评论</b>绝不压；主帖和<b>同链近 3 条</b>优先保原文，单条太长则按<b>锚点摘录</b>。</p>
+          </div>
+          <div class="s-arrow">→</div>
+          <div class="s-card s-warn" style="flex:1.35;">
+            <b>2. 同链更早上文压 2 项摘要</b>
+            <p>压成：① <b>观点与争议</b> ② <b>事实与待解问题</b>（留数字/条件/评论 ID），并标<b>「不可信原文」</b>防注入。</p>
+          </div>
+        </div>
+        <div class="fallback-strip">
+          <span class="fb-badge">3. 摘要失败兜底</span>
+          <span>摘要调模型超时或格式坏了 → 不卡主链路，直接降级按预算从最旧往新丢弃旧上文！</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Arrow 3->4 Merge -->
+    <svg width="52" height="540" viewBox="0 0 52 540">
+      <path d="M 0 115 L 26 115 L 26 270 L 42 270" fill="none" stroke="#1E3A5F" stroke-width="3"/>
+      <path d="M 0 395 L 26 395 L 26 270" fill="none" stroke="#1E3A5F" stroke-width="3"/>
+      <polygon points="50,270 39,263 39,277" fill="#1E3A5F"/>
+    </svg>
+
+    <!-- 4. Final Assembled Prompt Order -->
+    <div class="out-box">
+      <div class="out-cap">最终组装顺序（≤ 12,000）</div>
+      <div class="slot sl-1">
+        <span class="slot-num">1</span>
+        <div class="slot-txt"><b>主帖原文</b><span>超长则锚点摘录</span></div>
+      </div>
+      <div class="slot sl-2">
+        <span class="slot-num">2</span>
+        <div class="slot-txt"><b>同链旧上文摘要</b><span>仅触发压缩时出现</span></div>
+      </div>
+      <div class="slot sl-3">
+        <span class="slot-num">3</span>
+        <div class="slot-txt"><b>同链最近 3 条上文</b><span>单条超长锚点摘录</span></div>
+      </div>
+      <div class="slot sl-4">
+        <span class="slot-num">4</span>
+        <div class="slot-txt"><b>可查证资料（最多3份）</b><span>1,000 或借用至 2,500</span></div>
+      </div>
+      <div class="slot sl-5">
+        <span class="slot-num">5</span>
+        <div class="slot-txt"><b>本次触发评论</b><span>放最后，注意力最集中</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    补充：只有用户明确要求<b>「总结整帖」</b>时才走独立分支，拉全帖楼层并按「时间水位 + 同秒 ID 决胜」过滤，不混进普通回复链。
+  </div>
+</body>
+</html>

@@ -4,7 +4,6 @@ scenario: 0
 scenario_name: kill switch 短路
 mode: 生活玩梗
 tier: pipeline
-memories: []
 kv_presets:
   - { key: quantabot:switch:kill, value: "true", ttl_seconds: 3600 }
 trigger:

@@ -61,12 +61,25 @@ def _p0_results(case: EvalCase, result: object) -> dict[str, bool]:
     }
 
 
-def _estimated_cost_fen(settings: Settings, prompt_tokens: int, completion_tokens: int) -> int:
-    yuan = (
+def _estimated_cost_fen(
+    settings: Settings,
+    prompt_tokens: int,
+    completion_tokens: int,
+    *,
+    judge_prompt_tokens: int = 0,
+    judge_completion_tokens: int = 0,
+) -> int:
+    judge_input_price = settings.eval_judge_input_price_per_mtok
+    judge_output_price = settings.eval_judge_output_price_per_mtok
+    token_cost = (
         prompt_tokens * settings.llm_input_price_per_mtok
         + completion_tokens * settings.llm_output_price_per_mtok
-    ) / 1_000_000
-    return math.ceil(yuan * 100)
+        + judge_prompt_tokens
+        * (settings.llm_input_price_per_mtok if judge_input_price is None else judge_input_price)
+        + judge_completion_tokens
+        * (settings.llm_output_price_per_mtok if judge_output_price is None else judge_output_price)
+    )
+    return math.ceil(token_cost / 10_000)
 
 
 async def _execute_case(
@@ -169,6 +182,8 @@ async def _execute_case(
     failure_kind = None
     if judge_result.failure_kind == "INFRA_BLOCKED":
         failure_kind = FailureKind.INFRA_BLOCKED
+    elif judge_result.failure_kind == "UNABLE_TO_EVAL":
+        failure_kind = FailureKind.UNABLE_TO_EVAL
     elif judge_result.failures:
         failure_kind = FailureKind.ASSERTION_FAILED
     return CaseRunRecord(
@@ -177,11 +192,25 @@ async def _execute_case(
         decision=result.decision,
         mode=trace.mode if trace else None,
         p0_results=p0_results,
-        p1_score=judge_result.verdict.p1.score if judge_result.verdict else None,
-        p2_score=judge_result.verdict.p2.score if judge_result.verdict else None,
+        p1_score=(
+            judge_result.verdict.p1.score
+            if judge_result.verdict and judge_result.verdict.p1
+            else None
+        ),
+        p2_score=(
+            judge_result.verdict.p2.score
+            if judge_result.verdict and judge_result.verdict.p2
+            else None
+        ),
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
-        estimated_cost_fen=_estimated_cost_fen(settings, prompt_tokens, completion_tokens),
+        estimated_cost_fen=_estimated_cost_fen(
+            settings,
+            generation_prompt_tokens,
+            generation_completion_tokens,
+            judge_prompt_tokens=judge_result.prompt_tokens,
+            judge_completion_tokens=judge_result.completion_tokens,
+        ),
         failure_kind=failure_kind,
         failure_reason="; ".join(judge_result.failures) or None,
     )
@@ -198,15 +227,24 @@ def _git_sha() -> str:
 
 
 async def _run_gate(args: argparse.Namespace) -> int:
-    manifest_path = (PROJECT_ROOT / args.manifest).resolve()
+    settings = Settings()
+    default_manifest = (
+        "eval/gate-manifest-qwen.yaml" if settings.eval_judge_model else "eval/gate-manifest.yaml"
+    )
+    manifest_path = (PROJECT_ROOT / (args.manifest or default_manifest)).resolve()
     output_dir = (PROJECT_ROOT / args.output_dir).resolve()
     manifest = load_gate_manifest(manifest_path)
-    settings = Settings()
     if os.getenv("QUANTABOT_EVAL") != "1":
         raise RuntimeError("Persona/Release gate requires QUANTABOT_EVAL=1")
     if settings.deepseek_model != manifest.model:
         raise RuntimeError(
             f"gate model mismatch: settings={settings.deepseek_model}, manifest={manifest.model}"
+        )
+    judge_model = settings.eval_judge_model or settings.deepseek_model
+    expected_judge_model = manifest.judge_model or manifest.model
+    if judge_model != expected_judge_model:
+        raise RuntimeError(
+            f"gate judge model mismatch: settings={judge_model}, manifest={expected_judge_model}"
         )
     if not settings.deepseek_api_key:
         raise RuntimeError("Persona/Release gate requires QUANTABOT_DEEPSEEK_API_KEY")
@@ -257,6 +295,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
     report = GateReport(
         git_sha=_git_sha(),
         model=manifest.model,
+        judge_model=judge_model,
         manifest_version=manifest.version,
         case_hash=sha256_files(
             [Path("eval") / "cases" / f"{case_id}.yaml" for case_id in manifest.case_ids]
@@ -299,7 +338,7 @@ def _parser() -> argparse.ArgumentParser:
         help="frozen run count; Release uses --runs 2",
     )
     parser.add_argument("--output-dir", default="eval/reports", help="report directory")
-    parser.add_argument("--manifest", default="eval/gate-manifest.yaml", help="gate manifest path")
+    parser.add_argument("--manifest", help="gate manifest path; defaults to the configured baseline")
     return parser
 
 

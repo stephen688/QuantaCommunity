@@ -4,7 +4,6 @@ scenario: 1
 scenario_name: 被@选课咨询
 mode: 专业答疑
 tier: persona
-memories: []
 trigger:
   post: { postId: 10001, userId: 7, title: 选课组合怎么排, content: 大二下想选数据结构、概率论和两门实验课，担心时间撞车，想先听听选课思路。 }
   comment: { commentId: 9101, userId: 42, content: "@框框 这几门课怎么排比较稳，能不能给点选课思路" }

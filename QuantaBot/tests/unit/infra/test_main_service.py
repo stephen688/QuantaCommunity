@@ -1,6 +1,7 @@
 """主服务客户端行为测试（httpx MockTransport 隔离网络——C-2/C-5 契约形状与响应解析）。"""
 
 import json
+from copy import deepcopy
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from quanta_bot.infra.main_service import (
     MainServiceError,
 )
 from quanta_bot.pipeline.generation import GeneratedReply
+from quanta_bot.pipeline.ports import CommentFetchError
 from quanta_bot.pipeline.trigger import TriggerEvent
 
 _CHAIN_BODY = {
@@ -41,24 +43,6 @@ _CHAIN_BODY = {
     },
 }
 
-_HISTORY_BODY = {
-    "code": 200,
-    "msg": "success",
-    "data": {
-        "list": [
-            {
-                "commentId": 90,
-                "parentId": 1,
-                "replyCommentId": 1,
-                "userId": 9001,
-                "content": "AI 之前的回复",
-                "createTime": "2026-09-15 09:30:00",
-            },
-        ],
-        "total": 1,
-    },
-}
-
 
 def _client(handler) -> MainServiceClient:
     transport = httpx.MockTransport(handler)
@@ -80,38 +64,45 @@ def _event() -> TriggerEvent:
 
 
 async def test_http_comment_tree_fetch_context_contract() -> None:
-    """C-2 契约：chain+history 请求形状（路径/参数/鉴权头）+ 响应解析 + is_ai 本地标记。"""
-    seen: list[httpx.Request] = []
+    body = deepcopy(_CHAIN_BODY)
+    body["data"]["answer"] = {"answerId": 17, "questionId": 9, "userId": 8, "content": "A 的第二步"}
+    body["data"]["chain"][0]["userId"] = 9001
+    seen = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request):
         seen.append(request)
-        if request.url.path == "/bot/comment/chain":
-            return httpx.Response(200, json=_CHAIN_BODY)
-        assert request.url.path == "/bot/comment/history"
-        return httpx.Response(200, json=_HISTORY_BODY)
+        return httpx.Response(200, json=body)
 
     client = _client(handler)
     fetcher = HTTPCommentTreeFetcher(client, bot_user_id=9001)
     try:
-        thread = await fetcher.fetch_context(_event())
+        thread = await fetcher.fetch_context(_event().model_copy(update={"answer_id": 17}))
     finally:
         await client.aclose()
-    # 解析
-    assert thread.post.post_id == 9
     assert thread.post.title == "主楼标题"
+    assert thread.answer.content == "A 的第二步"
     assert [n.comment_id for n in thread.chain] == [100, 101]
+    assert thread.chain[0].is_ai
     assert thread.chain[1].parent_id == 100
-    assert thread.bot_history[0].comment_id == 90
-    assert thread.bot_history[0].is_ai is True  # userId==bot → 客户端本地标记
-    assert all(not n.is_ai for n in thread.chain)
-    # 请求形状（C-2① / C-2③）
-    chain_req, history_req = seen[0], seen[1]
-    assert chain_req.url.params["commentId"] == "101"
-    assert chain_req.headers["Authorization"] == "Bearer svc-token"
-    assert history_req.url.params["userId"] == "9001"
-    assert history_req.url.params["postId"] == "9"
-    assert history_req.url.params["pageNum"] == "1"
-    assert history_req.url.params["pageSize"] == "50"
+    assert [r.url.path for r in seen] == ["/bot/comment/chain"]
+    assert seen[0].url.params["commentId"] == "101"
+    assert seen[0].headers["Authorization"] == "Bearer svc-token"
+
+
+@pytest.mark.parametrize(
+    "answer", [None, {"answerId": 18, "questionId": 9, "userId": 8, "content": "别的回答"}]
+)
+async def test_answer_event_with_missing_or_mismatched_answer_fails(answer) -> None:
+    body = deepcopy(_CHAIN_BODY)
+    body["data"]["answer"] = answer
+    client = _client(lambda request: httpx.Response(200, json=body))
+    try:
+        with pytest.raises(CommentFetchError, match="回答"):
+            await HTTPCommentTreeFetcher(client, 9001).fetch_context(
+                _event().model_copy(update={"answer_id": 17})
+            )
+    finally:
+        await client.aclose()
 
 
 async def test_fetch_floors_paginates_until_total() -> None:

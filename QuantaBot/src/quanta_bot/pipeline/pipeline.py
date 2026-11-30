@@ -1,29 +1,11 @@
-"""pipeline/pipeline —— 核心链路组装（M3 全量：kill短路→触发→幂等→预检→硬规则→拉取→
-记忆双段召回→一车四用决策→检索→四通道总装→生成→成本→写库→记忆落库+对话链→打点；
-M5 接入三份三态熔断：llm open=failed_breaker 静默 / memory open=降级空候选留痕 /
-main_service open=failed 不回；M5 成本三档：枯竭=skipped_cost_exhausted 规则兜底静默 /
-吃紧=仅生成切轻模型（决策/摘要保持主模型保判断质量）、读档失败 fail-open 按充足）。
+"""被动回复的入口，统一记录决策和运行轨迹。"""
 
-职责：run() 单出口——所有回/不回分支统一落决策日志（诚实口径，PRD F6）+ RunTrace 上报
-      （M3 增截断留痕/精选记忆 id/persona_version/检索降级/leak_hits 五观测字段，M5 增
-      memory_degraded 降级留痕）；kill switch 短路（G5）；硬规则低价值拉取前零成本拦截
-      （§5.6 ①）；LLM/写库失败静默记 failed 不回（红线 §0.3）；记忆四态落库与对话链
-      append 在 replied 后执行（失败 WARNING 不阻断已成功回复）。
-边界：不建外部客户端（deps 由 composition 注入；人格/记忆/摘要三件 M3 起必填）；
-      频率/消费暂停不在本层（Tranche B）；M5 熔断经 deps.breakers 注入（缺省=共识档
-      closed 全放行，行为透明）；检索片段由 Task 13 的 Retriever 端口注入，未配置或
-      检索失败时 need_retrieval 走降级留痕并照常回复。
-已知坑：FakeLLM 剧本按调用序弹出——决策（json_mode）调用必须在生成调用之前（测试对齐依据）；
-      对话链 read_chain/append_turn 走 kv 楼层链，read-modify-write 依赖同帖串行（M2 单消费者）。
-"""
-
-import inspect
 import logging
 import time
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, TypeVar
+from typing import TypeVar
 
 from quanta_bot.crosscutting import budget, idempotency, leak_scan, moderation, rate_limit
 from quanta_bot.crosscutting.breaker import BreakerOpenError, BreakerSet
@@ -36,14 +18,14 @@ from quanta_bot.crosscutting.ports import (
     TruncationRecord,
 )
 from quanta_bot.crosscutting.trace_context import current_event_id, current_trace_id
-from quanta_bot.memory import dialogue, user_memory
-from quanta_bot.memory.ports import UserMemoryStore
-from quanta_bot.pipeline import context, decision, generation, trigger
-from quanta_bot.pipeline.context import RESERVED_BUDGET
+from quanta_bot.pipeline import context, decision, generation, knowledge, trigger
 from quanta_bot.pipeline.persona import PersonaLibrary
 from quanta_bot.pipeline.ports import (
     CommentFetchError,
     CommentTreeFetcher,
+    KnowledgeDocument,
+    KnowledgeResolver,
+    KnowledgeRetriever,
     LLMClient,
     LLMClientError,
     PostThread,
@@ -55,41 +37,14 @@ from quanta_bot.pipeline.ports import (
 )
 from quanta_bot.pipeline.trigger import TriggerEvent
 
-if TYPE_CHECKING:
-    from quanta_bot.pipeline.ports import Retriever  # Task 13 落地端口定义（仅注解前向引用）
-
 logger = logging.getLogger(__name__)
-
-
-async def _apply_memory_ops(
-    store: UserMemoryStore,
-    user_id: int,
-    persona_version: str,
-    ops: Sequence,
-    source_event_id: str,
-) -> None:
-    """写入记忆并向支持新端口的实现传递稳定 Outbox event id。
-
-    旧的测试/fake 实现可能仍是三参数端口；兼容它们不会影响真实 Qdrant，且避免
-    用捕获 TypeError 的方式掩盖存储实现内部错误。
-    """
-    apply_ops = store.apply_ops
-    parameters = inspect.signature(apply_ops).parameters.values()
-    supports_source_id = any(
-        parameter.name == "source_event_id" or parameter.kind is inspect.Parameter.VAR_KEYWORD
-        for parameter in parameters
-    )
-    if supports_source_id:
-        await apply_ops(user_id, persona_version, ops, source_event_id=source_event_id)
-    else:
-        await apply_ops(user_id, persona_version, ops)
 
 
 @dataclass
 class PipelineDeps:
     """管线依赖（composition 装配注入；测试可自组；数值参数带默认值便于测试）。"""
 
-    kv: KeyValueStore  # 幂等/成本键/对话链存储
+    kv: KeyValueStore  # 幂等、成本和摘要缓存
     audit: DecisionAudit  # 决策审计
     reply_writer: ReplyWriter  # 回复写入器
     llm: LLMClient  # LLM 客户端
@@ -97,18 +52,15 @@ class PipelineDeps:
     control_plane: ControlPlane  # kill switch 控制平面
     comment_tree: CommentTreeFetcher  # 评论树获取器
     persona: PersonaLibrary  # 人格库（A 通道 system prompt + persona_version 指纹）
-    memory_store: UserMemoryStore  # 用户级记忆存储（粗召回/负面全量/四态落库）
     summarizer: Summarizer  # 远区楼层摘要器（C 通道）
     # 成本折算参数（composition 从 Settings 注入；默认=技术选型 §4.3 口径）
     llm_input_price_per_mtok: float = 12.0  # LLM 输入 token 价格
     llm_output_price_per_mtok: float = 24.0  # LLM 输出 token 价格
     cost_key_ttl_hours: int = 48  # 成本键 TTL 小时数
     # M3 链路参数（composition 从 Settings 注入；retriever=None=检索降级）
-    retriever: "Retriever | None" = None  # RAG 检索端口（Task 13 落地）
-    memory_recall_top_k: int = 8  # 记忆粗召回条数上限
-    memory_select_max: int = 3  # 记忆精选上限（蓝图钉死 ≤3）
+    retriever: KnowledgeRetriever | None = None
+    knowledge_source: KnowledgeResolver | None = None
     rag_fragment_limit: int = 3  # RAG 检索片段数上限（计入预留预算）
-    dialogue_memory_ttl_hours: int = 48  # 对话级记忆 TTL 小时数
     summary_cache_ttl_hours: int = 24  # 远区摘要缓存 TTL 小时数
     leak_extra_patterns: tuple[tuple[str, str], ...] = ()  # 防泄露附加模式（Task 19 消费，占位）
     # M5 横切（composition 注入 Settings 档；缺省=共识默认档 closed 全放行——既有测试/eval 组装零改动）
@@ -125,6 +77,7 @@ class PipelineDeps:
     post_reply_limit: int = 3  # 同帖共享尝试配额，非成功回复计数
     post_rate_window_hours: int = 48  # 每次尝试刷新静默期
     user_daily_limit: int = 5  # 同用户跨帖尝试配额，静默24h恢复
+    chain_summary_timeout_seconds: float = 5.0  # 同链旧楼摘要的独立超时
 
 
 @dataclass
@@ -145,11 +98,12 @@ class _Outcome:
     error: str | None = None
     # M3 扩展（观测对质与归因——RunTrace 透传字段）
     truncations: tuple[TruncationRecord, ...] = ()
-    memory_selected_ids: tuple[str, ...] = ()
     persona_version: str | None = None
     retrieval_degraded: bool = False
+    retrieval_degrade_reason: str | None = None
+    knowledge_source_ids: tuple[str, ...] = ()
     leak_hits: tuple[str, ...] = ()
-    memory_degraded: bool = False  # M5：记忆熔断 open/召回失败降级留痕
+    memory_degraded: bool = False  # 知识索引熔断或查询失败，沿用原观测字段
     cost_tier: str | None = None  # M5：本次 run 的成本档位
     light_model_used: bool = False  # M5：生成是否走了轻模型（吃紧档切换留痕）
     stage_ms: dict[str, int] = field(default_factory=dict)
@@ -222,9 +176,10 @@ async def run(event: TriggerEvent, deps: PipelineDeps) -> Decision:
             daily_cost_li_after=outcome.daily_cost_li_after,
             error=outcome.error,
             truncations=outcome.truncations,
-            memory_selected_ids=outcome.memory_selected_ids,
             persona_version=outcome.persona_version,
             retrieval_degraded=outcome.retrieval_degraded,
+            retrieval_degrade_reason=outcome.retrieval_degrade_reason,
+            knowledge_source_ids=outcome.knowledge_source_ids,
             leak_hits=outcome.leak_hits,
             memory_degraded=outcome.memory_degraded,
             cost_tier=outcome.cost_tier,
@@ -234,18 +189,6 @@ async def run(event: TriggerEvent, deps: PipelineDeps) -> Decision:
         )
     )
     return outcome.decision
-
-
-def _dialogue_history_lines(
-    thread: PostThread, turns: Sequence[dialogue.DialogueTurn]
-) -> list[str]:
-    """对话链注入行：C-2③ bot_history 为权威，内容已存在的 turn 跳过（去重防重复渲染）。"""
-    existing_contents = {node.content for node in thread.bot_history}
-    return [
-        f"【AI回复#{turn.turn_id}】{turn.reply_content}"
-        for turn in turns
-        if turn.reply_content not in existing_contents
-    ]
 
 
 async def _execute(event: TriggerEvent, deps: PipelineDeps) -> _Outcome:
@@ -263,6 +206,25 @@ async def _execute(event: TriggerEvent, deps: PipelineDeps) -> _Outcome:
                     breaker.record_failure()
                 else:
                     breaker.record_success()
+
+
+def _nearby_digest(thread: PostThread, trigger_content: str) -> str:
+    remaining = 3_000
+    nearest = []
+    for node in reversed(thread.chain[:-1]):
+        line = context.format_text_with_images(f"{node.user_id}：{node.content}", node.images)
+        size = len(line) + bool(nearest)
+        if size > remaining:
+            break
+        nearest.append(line)
+        remaining -= size
+    parts = list(reversed(nearest))
+    answer_header = "【当前回答】"
+    answer_room = remaining - len(answer_header) - bool(parts)
+    if thread.answer and answer_room > 0:
+        excerpt = context.excerpt_for_reply(thread.answer.content, answer_room, trigger_content)
+        parts.insert(0, answer_header + excerpt)
+    return "\n".join(parts)
 
 
 async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHealth) -> _Outcome:
@@ -330,8 +292,9 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
         deps.breakers.main_service.before_call()
     except BreakerOpenError:
         return _Outcome("failed", "主服务熔断 open（连续失败≥阈值），静默不回", cost_tier=cost_tier)
-    memory_degraded = False  # M5：记忆降级留痕（open 或异常降级均置位）
-    memory_allowed = True
+    memory_degraded = False
+    retrieval_reason = None
+    used_documents: list[KnowledgeDocument] = []
     cost_li: int | None = None
     cost_after: int | None = None
     light_model_used = False
@@ -339,40 +302,37 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
     generation_output_price = deps.llm_output_price_per_mtok
     generation_attempted = False
     generation_usage_complete: bool | None = None
+    assembled: context.AssembledContext | None = None
+    retrieval_trunc: tuple[TruncationRecord, ...] = ()
     health.main_service_used = True
     try:
-        # ⑤ 拉取现场（C-2①③ 线程 + C-2② 全量楼层）
         thread = await deps.comment_tree.fetch_context(event)
-        floors = context.filter_floors_at_waterline(
-            event,
-            thread,
-            await deps.comment_tree.fetch_floors(event.post_id),
-        )  # ⑤ 水位过滤：触发后的楼层不得进入本次决策
-        # ⑥ 记忆粗召回（向量管"找得到"；负面 feedback 全量并行取）——记忆是可降级通道：
-        # M5：memory 熔断 open=降级空候选不计数；异常失败=降级+计失败（真存储故障不阻断回复链路）
+        answer = thread.answer
+        if (answer.answer_id if answer else None) != event.answer_id or (
+            answer is not None and answer.question_id != event.post_id
+        ):
+            raise CommentFetchError("当前回答不可用或与触发事件不匹配")
+        if not thread.chain or thread.chain[-1].comment_id != event.comment_id:
+            raise CommentFetchError("可见回复链缺少本次触发评论")
+        current = thread.chain[-1]
+        context.trigger_line(current)  # 触发原文超过总预算时在模型调用前归入读取失败
+        event = event.model_copy(
+            update={"content": current.content, "parent_id": current.parent_id}
+        )
+        floors = None
+        summarize_thread = decision.requests_thread_summary(event.content)
+        if summarize_thread:
+            try:
+                floors = await deps.comment_tree.fetch_floors(event.post_id)
+            except CommentFetchError as exc:
+                logger.warning(
+                    "全帖楼层读取失败，沿用当前回复链 commentId=%s: %s", event.comment_id, exc
+                )
+                health.main_service_failed = True
         persona_version = (
             deps.control_plane.snapshot.persona_version or deps.persona.persona_version
         )
-        try:
-            deps.breakers.memory.before_call()
-            health.memory_used = True
-            candidates = await deps.memory_store.recall(
-                event.commenter_user_id, persona_version, event.content, deps.memory_recall_top_k
-            )
-            negatives = await deps.memory_store.negative_feedback(
-                event.commenter_user_id, persona_version
-            )
-        except BreakerOpenError:
-            logger.warning("记忆熔断 open，降级为空候选（不阻断回复）")
-            candidates, negatives = (), ()
-            memory_degraded = True
-            memory_allowed = False
-        except Exception as exc:  # 记忆读失败降级（M5 起计入熔断计数）
-            logger.warning("记忆召回失败降级为空候选（不阻断回复）：%s", exc)
-            candidates, negatives = (), ()
-            memory_degraded = True
-            health.memory_failed = True
-        # ⑦ 决策一车四用（轻量调用收口；失败=failed 静默；M5：llm 熔断前置判定——open=failed_breaker）
+        # ⑦ 判断是否回复、回复模式及查证需求。LLM 熔断时静默。
         try:
             deps.breakers.llm.before_call()
         except BreakerOpenError:
@@ -382,12 +342,18 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
                 memory_degraded=memory_degraded,
                 cost_tier=cost_tier,
             )
-        nearby_digest = "\n".join(f"{node.user_id}：{node.content}" for node in thread.chain)
+        post_digest = context.format_text_with_images(
+            f"{thread.post.title}：{thread.post.content[:1000]}", thread.post.images
+        )
+        nearby_digest = _nearby_digest(thread, event.content)
+        display_event = event.model_copy(
+            update={"content": context.format_text_with_images(current.content, current.images)}
+        )
         health.llm_used = True
         decision_result = await _timed(
             health.stage_ms,
             "decision",
-            decision.decide(event, deps.llm, thread.post.content[:500], nearby_digest, candidates),
+            decision.decide(display_event, deps.llm, post_digest, nearby_digest),
         )
         if not decision_result.should_reply:
             return _Outcome(
@@ -398,74 +364,118 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
                 memory_degraded=memory_degraded,
                 persona_version=persona_version,
             )
-        # ⑧ 检索（need_retrieval 且检索可用；不可用降级留痕照常回复——场景 6 降级链路）。
-        # 片段渲染行注入预留区（Task 13 接线）：渲染以 RESERVED_BUDGET 为软上界，
-        # 超限丢末位片段并 TruncationRecord 留痕（病态长片段不挤爆预留区逼出末兜底切头部）
-        retrieval_degraded = False
+        documents: list[KnowledgeDocument] = []
         retrieval_lines: list[str] = []
-        retrieval_trunc: tuple[TruncationRecord, ...] = ()
-        if decision_result.need_retrieval:
-            if deps.retriever is None or not memory_allowed:
-                retrieval_degraded = True  # 检索未配置：降级直说不知道（生成侧 prompt 已含）
-            else:
-                try:
-                    fragments = await deps.retriever.retrieve(
-                        event.content, limit=deps.rag_fragment_limit
-                    )
-                except Exception as exc:  # 检索失败=降级不阻断（与未配置同口径，熔断归 M5）
-                    logger.warning("RAG 检索失败降级（不阻断回复）：%s", exc)
-                    retrieval_degraded = True
-                    memory_degraded = True
-                    health.memory_failed = True
-                else:
-                    for fragment in fragments:  # 渲染行（来源标注随行——trace 对质用）
-                        line = f"【检索|{fragment.doc_kind}】{fragment.content}（来源：{fragment.source}）"
-                        if len("\n".join([*retrieval_lines, line])) > RESERVED_BUDGET:
-                            retrieval_trunc = (
-                                *retrieval_trunc,
-                                TruncationRecord(
-                                    channel="B",
-                                    what=f"检索片段（来源：{fragment.source}）",
-                                    reason="超预留预算丢末位",
-                                    chars_dropped=len(line),
-                                ),
-                            )
-                            break
-                        retrieval_lines.append(line)
-        # ⑨ 四通道总装（B/C/D+预留；截断全部留痕；AI 历史区=C-2③ bot_history ∪ 对话链去重）
-        selected = [
-            record for record in candidates if record.memory_id in decision_result.memory_selection
-        ]
-        memory_text, memory_trunc = user_memory.render_memory_block(
-            selected, negatives, deps.memory_select_max
-        )
-        # 同帖多轮（TTL 窗口内）——对话链是 C-2③ bot_history 的兜底数据源，读失败降级空链不阻断
-        try:
-            dialogue_turns = (
-                await dialogue.read_chain(deps.kv, event.post_id) if memory_allowed else ()
-            )
-        except Exception as exc:
-            logger.warning("对话级记忆 read_chain 失败（降级空链，不阻断回复）：%s", exc)
-            dialogue_turns = ()
-            health.memory_failed = True
-            memory_degraded = True
-        assembled = await _timed(
+        needs_evidence = decision_result.need_retrieval or decision_result.campus_fact
+        # 短期段和整帖摘要只准备一次，资料额度按渲染后的剩余空间计算。
+        prepared = await _timed(
             health.stage_ms,
             "context",
-            context.assemble(
+            context.prepare_context(
                 event,
                 thread,
                 floors,
-                memory_text,
-                memory_trunc,
                 deps.summarizer,
                 deps.kv,
                 persona_version,
                 deps.summary_cache_ttl_hours,
-                retrieval_lines=retrieval_lines,
-                extra_history_lines=_dialogue_history_lines(thread, dialogue_turns),
+                summarize_thread=summarize_thread,
+                reserve_baseline_evidence=needs_evidence,
+                chain_summary_timeout_seconds=deps.chain_summary_timeout_seconds,
             ),
         )
+        if needs_evidence:
+            retrieval_query = (decision_result.retrieval_query.strip() or event.content)[:1000]
+            if deps.retriever is None or deps.knowledge_source is None:
+                retrieval_reason = "knowledge_unconfigured"
+            else:
+                try:
+                    deps.breakers.memory.before_call()
+                    health.memory_used = True
+                    candidates = await _timed(
+                        health.stage_ms,
+                        "knowledge_search",
+                        deps.retriever.retrieve_candidates(
+                            retrieval_query,
+                            limit=min(50, max(10, deps.rag_fragment_limit * 4)),
+                        ),
+                    )
+                except BreakerOpenError:
+                    memory_degraded = True
+                    retrieval_reason = "knowledge_breaker_open"
+                except Exception as exc:
+                    logger.warning("知识索引查询失败 commentId=%s: %s", event.comment_id, exc)
+                    memory_degraded = True
+                    health.memory_failed = True
+                    retrieval_reason = "knowledge_index_failed"
+                else:
+                    try:
+                        resolved = (
+                            await _timed(
+                                health.stage_ms,
+                                "knowledge_resolve",
+                                deps.knowledge_source.resolve_knowledge(candidates),
+                            )
+                            if candidates
+                            else ()
+                        )
+                    except Exception as exc:
+                        logger.warning("知识回源失败 commentId=%s: %s", event.comment_id, exc)
+                        health.main_service_failed = True
+                        retrieval_reason = "knowledge_resolve_failed"
+                    else:
+                        eligible = knowledge.eligible_evidence(
+                            candidates,
+                            resolved,
+                            event.post_id,
+                            decision_result.historical_date or knowledge.campus_date(),
+                            prefer_policy=decision_result.campus_fact,
+                            query=retrieval_query,
+                            evidence_terms=decision_result.evidence_terms,
+                        )
+                        policy_hit = decision_result.campus_fact and any(
+                            doc.doc_kind == "POLICY" for doc in eligible
+                        )
+                        evidence_budget = context.compute_evidence_budget(
+                            prepared, policy_hit=policy_hit
+                        )
+                        documents, retrieval_lines, retrieval_trunc = knowledge.render_evidence(
+                            eligible,
+                            deps.rag_fragment_limit,
+                            query=retrieval_query,
+                            evidence_terms=decision_result.evidence_terms,
+                            budget=evidence_budget,
+                        )
+                        if (
+                            policy_hit
+                            and not any(doc.doc_kind == "POLICY" for doc in documents)
+                            and len("\n".join(retrieval_lines)) > context.RESERVED_BUDGET
+                        ):
+                            # 政策全部被淘汰时，用全部社区候选按 1,000 基线重排，并保留首轮政策淘汰/冲突留痕。
+                            answers = [doc for doc in eligible if doc.doc_kind != "POLICY"]
+                            documents, retrieval_lines, answer_trunc = knowledge.render_evidence(
+                                answers,
+                                deps.rag_fragment_limit,
+                                query=retrieval_query,
+                                evidence_terms=decision_result.evidence_terms,
+                                budget=min(context.RESERVED_BUDGET, evidence_budget),
+                            )
+                            answer_labels = {f"来源 {doc.doc_id}" for doc in answers}
+                            retrieval_trunc = (
+                                *(
+                                    record
+                                    for record in retrieval_trunc
+                                    if record.what not in answer_labels
+                                ),
+                                *answer_trunc,
+                            )
+                        if not documents:
+                            retrieval_reason = "no_eligible_evidence"
+        assembled = context.finalize_context(prepared, retrieval_lines=retrieval_lines)
+        if assembled.evidence_count < len(documents):
+            documents = documents[: assembled.evidence_count]
+            if not documents:
+                retrieval_reason = "evidence_exceeds_context_budget"
         # ⑩ 生成（M5：吃紧档仅切生成——决策/摘要保持主模型保判断质量；轻模型未配置回落主模型）
         generation_llm = deps.llm
         light_model_used = False
@@ -483,7 +493,13 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
             health.stage_ms,
             "generation",
             generation.generate(
-                event, decision_result, generation_llm, assembled.user_text, deps.persona
+                event,
+                decision_result,
+                generation_llm,
+                assembled.user_text,
+                deps.persona,
+                evidence_available=bool(documents),
+                summary_notice=assembled.summary_notice,
             ),
         )
         generation_usage_complete = output.usage_complete
@@ -498,11 +514,60 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
         except Exception as exc:  # M5：记账失败不吞回复（对账缺口事后可见）
             logger.warning("成本累加失败（回复照常，对账可见缺口）：%s", exc)
             cost_after = None
+        if documents and deps.knowledge_source is not None and not output.is_fallback:
+            used_documents = knowledge.used_evidence(output.cited_indices, documents)
+            if decision_result.campus_fact and not used_documents:
+                retrieval_reason = "no_cited_evidence"
+                output.reply.content = generation.unavailable_evidence(
+                    True, decision_result.retrieval_query
+                )
+                output.is_fallback = True
+            else:
+                # 模型可能依赖未声明的原文。复核全部输入，出处只显示模型明确选择的项。
+                try:
+                    current = await _timed(
+                        health.stage_ms,
+                        "knowledge_recheck",
+                        deps.knowledge_source.resolve_knowledge(documents),
+                    )
+                except Exception as exc:
+                    logger.warning("知识提交前复核失败 commentId=%s: %s", event.comment_id, exc)
+                    health.main_service_failed = True
+                    retrieval_reason = "knowledge_recheck_failed"
+                    current = ()
+                still_eligible = knowledge.eligible_evidence(
+                    documents,
+                    current,
+                    event.post_id,
+                    decision_result.historical_date or knowledge.campus_date(),
+                )
+                if len(still_eligible) != len(documents):
+                    retrieval_reason = retrieval_reason or "source_changed_before_submit"
+                    used_documents = []
+                    output.reply.content = generation.unavailable_evidence(
+                        decision_result.campus_fact, decision_result.retrieval_query
+                    )
+                    output.is_fallback = True
+        notice = "" if output.is_fallback else assembled.summary_notice
+        comment_limit = 1_000 if event.answer_id is not None else 500
+        if not output.is_fallback and (documents or notice):
+            output.reply.content = knowledge.format_citations(
+                output.reply.content,
+                used_documents,
+                notice=notice,
+                max_units=comment_limit,
+                remove_labels=bool(documents),
+            )
         # ⑪ 泄漏扫描（第三道审核，写库前）→ 命中替换但不断流
         sanitized = leak_scan.sanitize(output.reply.content, deps.leak_extra_patterns)
         if sanitized.hits:
             logger.warning("输出泄漏扫描命中（已脱敏）：%s", sanitized.hits)
         output.reply.content = sanitized.content
+        if used_documents or notice:
+            # 脱敏可能增加长度，给已经扫描过的出处与覆盖提示保留同样的空间。
+            body, separator, note = output.reply.content.rpartition("\n\n")
+            if separator:
+                output.reply.content = knowledge.fit_reply(body, note, comment_limit)
         leak_hits = sanitized.hits
         await _timed(health.stage_ms, "write", deps.reply_writer.write_reply(output.reply))
     except (CommentFetchError, LLMClientError, ReplyWriteError) as exc:
@@ -542,6 +607,11 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
             f"链路异常静默不回：{exc}",
             mode=decision_result.mode if decision_result is not None else None,
             error=str(exc),
+            context_text=assembled.user_text if assembled else None,
+            truncations=(*(assembled.truncations if assembled else ()), *retrieval_trunc),
+            retrieval_degraded=retrieval_reason is not None,
+            retrieval_degrade_reason=retrieval_reason,
+            knowledge_source_ids=tuple(f"{doc.doc_kind}:{doc.doc_id}" for doc in used_documents),
             leak_hits=leak_hits,
             memory_degraded=memory_degraded,
             cost_tier=cost_tier,
@@ -566,37 +636,6 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
             light_model_used=light_model_used,
         )
 
-    # ⑫ replied 后：记忆四态落库 + 对话链 append（失败 WARNING 不阻断——回复已成功）
-    if decision_result.memory_ops and memory_allowed:
-        try:
-            await _apply_memory_ops(
-                deps.memory_store,
-                event.commenter_user_id,
-                persona_version,
-                decision_result.memory_ops,
-                event.event_id,
-            )
-        except Exception as exc:  # 记忆失败不回滚回复（观测 WARNING；M5 起计入熔断计数）
-            logger.warning("记忆四态落库失败（不阻断回复）：%s", exc)
-            health.memory_failed = True
-            memory_degraded = True
-    try:
-        if memory_allowed:
-            await dialogue.append_turn(
-                deps.kv,
-                event.post_id,
-                dialogue.DialogueTurn(
-                    turn_id=event.comment_id,
-                    reply_content=output.reply.content,
-                    created_at=datetime.now(UTC),
-                ),
-                deps.dialogue_memory_ttl_hours,
-            )
-    except Exception as exc:
-        logger.warning("对话级记忆 append 失败（不阻断回复）：%s", exc)
-        health.memory_failed = True
-        memory_degraded = True
-
     return _Outcome(
         "replied",
         f"链路完整（决策：{decision_result.reason}；模式 {decision_result.mode}；"
@@ -611,9 +650,10 @@ async def _execute_inner(event: TriggerEvent, deps: PipelineDeps, health: _RunHe
         cost_li=cost_li,
         daily_cost_li_after=cost_after,
         truncations=(*assembled.truncations, *retrieval_trunc),
-        memory_selected_ids=tuple(decision_result.memory_selection),
         persona_version=persona_version,
-        retrieval_degraded=retrieval_degraded,
+        retrieval_degraded=retrieval_reason is not None,
+        retrieval_degrade_reason=retrieval_reason,
+        knowledge_source_ids=tuple(f"{doc.doc_kind}:{doc.doc_id}" for doc in used_documents),
         leak_hits=leak_hits,
         memory_degraded=memory_degraded,
         cost_tier=cost_tier,

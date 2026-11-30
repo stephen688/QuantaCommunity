@@ -4,7 +4,6 @@ scenario: 0
 scenario_name: 成本吃紧生成切轻模型
 mode: 专业答疑
 tier: pipeline
-memories: []
 preset_cost_li: 21000
 light_llm_content: "[轻模型]这是降级档生成的回复"
 trigger:

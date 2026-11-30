@@ -4,7 +4,6 @@ scenario: 7
 scenario_name: 被@评评理
 mode: 生活玩梗
 tier: persona
-memories: []
 trigger:
   post: { postId: 10007, userId: 13, title: 室友倒垃圾谁有理, content: 我和室友约好轮流倒垃圾，他今天临时加班没倒，我提醒了两句，他说我斤斤计较。@框框 评评理，到底谁有理？ }
   comment: { commentId: 9107, userId: 42, content: "@框框 我们双方都在等你回复，麻烦按楼里已知事实中立概括一下，分别说说双方视角，再给一条沟通建议" }
