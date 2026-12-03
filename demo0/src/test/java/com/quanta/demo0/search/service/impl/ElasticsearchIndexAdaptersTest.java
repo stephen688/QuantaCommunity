@@ -14,9 +14,14 @@ import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch.core.search.HitsMetadata;
 import co.elastic.clients.elasticsearch.core.search.TotalHits;
+import co.elastic.clients.json.jackson.JacksonJsonpMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.github.pagehelper.Page;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.answer.vo.AnswerSnapshotVO;
+import com.quanta.demo0.search.config.ElasticsearchConfig;
 import com.quanta.demo0.search.es.document.AnswerDocument;
 import com.quanta.demo0.search.es.document.ContentDocument;
 import com.quanta.demo0.search.es.mapper.AnswerDocumentMapper;
@@ -28,6 +33,8 @@ import com.quanta.demo0.answer.service.AnswerQueryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.apache.http.HttpHost;
+import org.elasticsearch.client.RestClient;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -83,6 +90,21 @@ class ElasticsearchIndexAdaptersTest {
         answerDocumentMapper = new AnswerDocumentMapper(client, queryFactory);
         contentService = new ContentIndexServiceImpl(contentQueryService, contentDocumentMapper);
         answerService = new AnswerSearchServiceImpl(answerQueryService, contentQueryService, answerDocumentMapper);
+    }
+
+    @Test
+    void transportWritesSecondPrecisionDatesWithoutChangingRestSerialization() throws Exception {
+        var apiMapper = JsonMapper.builder().addModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS).build();
+        var date = LocalDateTime.of(2026, 12, 3, 9, 51, 0, 123_000_000);
+        var document = Map.of("createTime", date);
+        var lowLevelClient = RestClient.builder(new HttpHost("127.0.0.1", 1)).build();
+
+        try (var transport = new ElasticsearchConfig().elasticsearchTransport(lowLevelClient, apiMapper)) {
+            var wireMapper = ((JacksonJsonpMapper) transport.jsonpMapper()).objectMapper();
+            assertThat(wireMapper.writeValueAsString(document)).isEqualTo("{\"createTime\":\"2026-12-03T09:51:00\"}");
+            assertThat(apiMapper.writeValueAsString(document)).isEqualTo("{\"createTime\":\"2026-12-03T09:51:00.123\"}");
+        }
     }
 
     @Test
