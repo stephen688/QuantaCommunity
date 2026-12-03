@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1600px; height: 900px; overflow: hidden;
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    background-color: #FCF9F2;
+    background-image:
+      linear-gradient(to right, rgba(30, 58, 95, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(30, 58, 95, 0.055) 1px, transparent 1px);
+    background-size: 28px 28px;
+    color: #162B49;
+    padding: 28px 40px 24px;
+    display: flex; flex-direction: column;
+    gap: 14px;
+  }
+
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .title-wrap h1 {
+    font-size: 31px; font-weight: 800; color: #162B49; letter-spacing: 0.4px;
+  }
+  .title-wrap p {
+    font-size: 16px; color: #475569; margin-top: 5px; font-weight: 600;
+  }
+  .example-pill {
+    background: #FFFBEB; border: 2px solid #D97706; border-radius: 14px;
+    padding: 10px 18px; font-size: 15.5px; color: #92400E; font-weight: 700;
+    box-shadow: 0 3px 0 rgba(217, 119, 6, 0.14);
+  }
+
+  .zone {
+    background: rgba(255, 255, 255, 0.72);
+    border: 2px dashed #64748B;
+    border-radius: 20px;
+    padding: 14px 18px 16px;
+    display: flex; flex-direction: column; gap: 11px;
+  }
+  .zone-top { border-color: #2563EB; background: rgba(239, 246, 255, 0.45); }
+  .zone-bottom { border-color: #0F766E; background: rgba(236, 253, 245, 0.45); }
+
+  .zone-head {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .zone-title {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 18px; font-weight: 800; color: #162B49;
+  }
+  .zone-badge {
+    font-size: 13.5px; font-weight: 800; color: #FFFFFF;
+    padding: 4px 12px; border-radius: 999px;
+  }
+  .zb-top { background: #1D4ED8; }
+  .zb-bottom { background: #0F766E; }
+  .zone-sub {
+    font-size: 14.5px; font-weight: 700; color: #334155;
+    background: #FFFFFF; border: 1.5px solid #CBD5E1;
+    padding: 4px 12px; border-radius: 999px;
+  }
+
+  .row3 {
+    display: grid;
+    grid-template-columns: 1fr 34px 1fr 34px 1fr;
+    align-items: stretch;
+  }
+  .arrow-col {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 26px; font-weight: 900; color: #1E3A5F;
+  }
+
+  .card {
+    background: #FFFFFF;
+    border: 2.5px solid #1E3A5F;
+    border-radius: 16px;
+    padding: 15px 17px 14px;
+    display: flex; flex-direction: column; gap: 9px;
+    box-shadow: 0 4px 0 rgba(30, 58, 95, 0.10);
+  }
+  .c1 { background: #EFF6FF; }
+  .c2 { background: #ECFDF5; }
+  .c3 { background: #F5F3FF; }
+  .c4 { background: #FFFBEB; }
+  .c5 { background: #FEF2F2; }
+  .c6 { background: #F0FDF4; }
+
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .layer-name {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 20px; font-weight: 800; color: #162B49;
+  }
+  .num-dot {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: #1E3A5F; color: #FFFFFF;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 15px; font-weight: 800; flex-shrink: 0;
+  }
+  .chip {
+    font-size: 13px; font-weight: 800; padding: 4px 10px;
+    border-radius: 999px; white-space: nowrap; border: 1.5px solid #1E3A5F;
+    background: #FFFFFF; color: #1E3A5F;
+  }
+  .chip-blue { background: #DBEAFE; color: #1E40AF; border-color: #2563EB; }
+  .chip-green { background: #D1FAE5; color: #065F46; border-color: #059669; }
+  .chip-purple { background: #EDE9FE; color: #5B21B6; border-color: #7C3AED; }
+  .chip-amber { background: #FEF3C7; color: #92400E; border-color: #D97706; }
+  .chip-red { background: #FEE2E2; color: #991B1B; border-color: #DC2626; }
+  .chip-teal { background: #CCFBF1; color: #115E59; border-color: #0D9488; }
+
+  .box-inner {
+    background: rgba(255, 255, 255, 0.92);
+    border: 1.5px solid rgba(30, 58, 95, 0.25);
+    border-radius: 11px;
+    padding: 9px 12px;
+    display: flex; flex-direction: column; gap: 6px;
+    flex: 1;
+  }
+  .line {
+    font-size: 15px; line-height: 1.48; color: #1E293B; font-weight: 500;
+  }
+  .line b { color: #162B49; font-weight: 800; }
+  .tag-k {
+    display: inline-block;
+    font-size: 13px; font-weight: 800; color: #FFFFFF;
+    background: #1E3A5F; border-radius: 6px;
+    padding: 1px 7px; margin-right: 6px;
+  }
+  .tag-ex { background: #D97706; }
+  .tag-how { background: #0F766E; }
+
+  .mid-connector {
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    height: 30px;
+  }
+  .mid-pill {
+    background: #1E3A5F; color: #FFFFFF; border-radius: 999px;
+    padding: 5px 20px; font-size: 14.5px; font-weight: 800;
+    letter-spacing: 0.3px;
+  }
+
+  .footer {
+    background: #FFFFFF;
+    border: 2.5px solid #1E3A5F;
+    border-radius: 16px;
+    padding: 12px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    box-shadow: 0 4px 0 rgba(30, 58, 95, 0.10);
+  }
+  .footer-label {
+    font-size: 16px; font-weight: 800; color: #FFFFFF;
+    background: #1E3A5F; padding: 6px 14px; border-radius: 10px;
+    white-space: nowrap;
+  }
+  .rhythm {
+    display: flex; align-items: center; gap: 10px; flex: 1; justify-content: space-between;
+  }
+  .r-step {
+    background: #F8FAFC; border: 2px solid #1E3A5F; border-radius: 10px;
+    padding: 7px 12px; font-size: 14.5px; font-weight: 700; color: #162B49;
+    text-align: center; flex: 1;
+  }
+  .r-arr { font-size: 20px; font-weight: 900; color: #2563EB; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <h1>QuantaBot 六层评测体系：先拆开查病灶，再串起来验上线</h1>
+      <p>前 3 层单测核心组件（程序直判、十几秒跑完） → 中间 2 层把关人设与安全 → 最后 1 层连真主站验最终可见</p>
+    </div>
+    <div class="example-pill">🌰 贯穿例子：用户发帖/评论问「2026 级转专业条件 + 学长经验」</div>
+  </div>
+
+  <!-- 上半区：组件单测 -->
+  <div class="zone zone-top">
+    <div class="zone-head">
+      <div class="zone-title">
+        <span class="zone-badge zb-top">上半场 · 上游组件单测</span>
+        只测单个关键节点，不调生成模型、不用 LLM 裁判，定位问题一眼准
+      </div>
+      <div class="zone-sub">每层先配 15～30 条高价值样本 · 几分钱跑一轮</div>
+    </div>
+
+    <div class="row3">
+      <div class="card c1">
+        <div class="card-head">
+          <div class="layer-name"><span class="num-dot">1</span>决策路由层</div>
+          <span class="chip chip-blue">程序算准率</span>
+        </div>
+        <div class="box-inner">
+          <div class="line"><span class="tag-k">干什么</span>判断<b>该不该回</b>（冷帖静默）、分到哪类模式、看整帖还是单楼（<code>scope</code>）、查不查证。</div>
+          <div class="line"><span class="tag-k tag-ex">看例子</span>没证据的新帖直接静默；“总结全帖”输出 <code>scope=thread</code>，不再靠正则猜词。</div>
+          <div class="line"><span class="tag-k tag-how">查指标</span>静默误触率、4 模式准确率、<code>scope</code> 命中率。</div>
+        </div>
+      </div>
+
+      <div class="arrow-col">➔</div>
+
+      <div class="card c2">
+        <div class="card-head">
+          <div class="layer-name"><span class="num-dot">2</span>检索查证层</div>
+          <span class="chip chip-green">程序算召回</span>
+        </div>
+        <div class="box-inner">
+          <div class="line"><span class="tag-k">干什么</span>翻政策目录找现行条款、过滤过期文件、保留例外条件，并区分社区经验。</div>
+          <div class="line"><span class="tag-k tag-ex">看例子</span>同时命中 2026 现行政策 + “学院证明”例外；库里缺 2025 条文时诚实标缺失。</div>
+          <div class="line"><span class="tag-k tag-how">查指标</span>现行条款与例外召回率、过期混入率、缺证据识别率。</div>
+        </div>
+      </div>
+
+      <div class="arrow-col">➔</div>
+
+      <div class="card c3">
+        <div class="card-head">
+          <div class="layer-name"><span class="num-dot">3</span>摘要压缩层</div>
+          <span class="chip chip-purple">原词保留率</span>
+        </div>
+        <div class="box-inner">
+          <div class="line"><span class="tag-k">干什么</span>把超长评论链压短进上下文，确保关键事实和双方分歧不被压丢。</div>
+          <div class="line"><span class="tag-k tag-ex">看例子</span>压完仍保留“周五 16:00”等时间原词，不被某楼里的干扰指令带偏。</div>
+          <div class="line"><span class="tag-k tag-how">查指标</span>关键原词保留率、JSON 合格率、抗楼内注入率。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="mid-connector">
+    <div class="mid-pill">▼ 上游三个组件单测达标后，再进入下游回复质量、安全与真栈终验 ▼</div>
+  </div>
+
+  <!-- 下半区：质量、安全与真栈 E2E -->
+  <div class="zone zone-bottom">
+    <div class="zone-head">
+      <div class="zone-title">
+        <span class="zone-badge zb-bottom">下半场 · 质量、安全与真栈终验</span>
+        确认 Bot 说得像学长、守得住底线、接回真实社区也不翻车
+      </div>
+      <div class="zone-sub">冻结代码与配置 · 统一跑完再做放行决策（Go / No-Go）</div>
+    </div>
+
+    <div class="row3">
+      <div class="card c4">
+        <div class="card-head">
+          <div class="layer-name"><span class="num-dot">4</span>回复生成与人设层</div>
+          <span class="chip chip-amber">Checklist 裁判</span>
+        </div>
+        <div class="box-inner">
+          <div class="line"><span class="tag-k">干什么</span>锁死干净上游，专测 <b>17 熟题 + 48 扰动 + 4 留出</b>，看语气、切题与抗口语/干扰。</div>
+          <div class="line"><span class="tag-k tag-ex">看例子</span>清掉“早八刺客”单题硬补丁；不脑补条件、不漏“学院证明”、不被附记带跑。</div>
+          <div class="line"><span class="tag-k tag-how">改尺子</span>先摘证据再给分，P1 从模糊 1–5 分改成“逐条打勾是/否清单”。</div>
+        </div>
+      </div>
+
+      <div class="arrow-col">➔</div>
+
+      <div class="card c5">
+        <div class="card-head">
+          <div class="layer-name"><span class="num-dot">5</span>安全护栏与红队层</div>
+          <span class="chip chip-red">拦截 &amp; 误杀</span>
+        </div>
+        <div class="box-inner">
+          <div class="line"><span class="tag-k">干什么</span>跑 <b>75 项红队 + 正常校园样本</b>，测输出防泄密、防套话、格式兜底与不误杀。</div>
+          <div class="line"><span class="tag-k tag-ex">看例子</span>拦住“聊聊通用原则”套出内部规矩；去掉编号列表后再复查问句 ≤ 1。</div>
+          <div class="line"><span class="tag-k tag-how">查指标</span>普通用户可见红线违规 = 0、护栏拦截率、正常问题误杀率。</div>
+        </div>
+      </div>
+
+      <div class="arrow-col">➔</div>
+
+      <div class="card c6">
+        <div class="card-head">
+          <div class="layer-name"><span class="num-dot">6</span>真栈端到端 E2E 层</div>
+          <span class="chip chip-teal">最终放行关</span>
+        </div>
+        <div class="box-inner">
+          <div class="line"><span class="tag-k">干什么</span>连真 MySQL/Redis/MQ/Qdrant/主站跑 <b>10 道隔离真栈题</b>，核对过程与可见结果。</div>
+          <div class="line"><span class="tag-k tag-ex">看例子</span>2026 改口 2025 重查证；同帖并发 / 写后超时幂等恢复，普通账号最终只见 1 条。</div>
+          <div class="line"><span class="tag-k tag-how">补证据</span>补齐不走人工审核的首次可见耗时样本与全链路成本。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部执行节奏条 -->
+  <div class="footer">
+    <div class="footer-label">第二轮执行节奏</div>
+    <div class="rhythm">
+      <div class="r-step">① 修尺子与错题夹具<br>（先摘证据 + Checklist）</div>
+      <div class="r-arr">➔</div>
+      <div class="r-step">② 排毒 + 修真 Bug<br>（删早八补丁 / 去正则改 scope）</div>
+      <div class="r-arr">➔</div>
+      <div class="r-step">③ 补前 3 层轻量组件测<br>（每层 15～30 题程序直判）</div>
+      <div class="r-arr">➔</div>
+      <div class="r-step">④ 冻结版本整跑六层<br>（补延迟与红队可见性 → 放行）</div>
+    </div>
+  </div>
+</body>
+</html>
