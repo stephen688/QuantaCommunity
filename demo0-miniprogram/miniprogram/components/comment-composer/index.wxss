@@ -76,3 +76,15 @@
 .cc__btn--hover {
   opacity: 0.9;
 }
+
+.cc--reading {
+  --color-cta: #ff6700; --color-text-primary: #20243a; --color-text-tertiary: #7b8190;
+  padding: 12rpx 28rpx 24rpx; border: 0; border-radius: 0; background: transparent;
+}
+.cc--reading .cc__input { padding: 24rpx; min-height: 200rpx; max-height: 360rpx; border-radius: 18rpx; background: #f6f7f9; font-size: 30rpx; line-height: 1.8; }
+.cc__placeholder { color: var(--color-text-tertiary); }
+.cc--reading .cc__footer { margin-top: 24rpx; }
+.cc--reading .cc__mention { height: 72rpx; line-height: 70rpx; padding: 0 20rpx; border-radius: 36rpx; color: #b95319; background: #fff0e4; border-color: #f5d8c2; }
+.cc--reading .cc__btn { height: 80rpx; line-height: 80rpx; padding: 0 36rpx; font-size: 28rpx; border-radius: 20rpx; border: 1rpx solid #efd0b9; background: #ffeddf !important; color: #9b5426 !important; }
+.cc--reading .cc__btn::after { border: 0; }
+.cc--reading .cc__btn[disabled] { background: #eef0f4 !important; color: #9098a7 !important; border-color: #e4e7ee; }

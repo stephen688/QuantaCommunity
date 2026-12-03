@@ -48,10 +48,7 @@
   <block wx:elif="{{detail}}">
     <view class="detail-page__body content-reveal">
       <view class="detail-page__card card">
-        <view class="detail-page__toolbar">
-          <view class="detail-page__toolbar-fill" />
-          <text class="detail-page__more hover-opacity" catchtap="onContentMore">更多</text>
-        </view>
+        <view class="detail-page__author-line">
         <author-row
           nickname="{{detail.authorName}}"
           avatarUrl="{{detail.authorAvatar}}"
@@ -62,8 +59,11 @@
           clickable="{{true}}"
           bind:tapauthor="onAuthorTap"
         />
+          <view class="detail-page__more hover-opacity" catchtap="onContentMore" aria-role="button" aria-label="更多操作">···</view>
+        </view>
         <text wx:if="{{detail.title}}" class="detail-page__title">{{detail.title}}</text>
-        <view wx:if="{{detail.images && detail.images.length}}" class="detail-page__imgs">
+        <text wx:if="{{detail.content}}" class="detail-page__content" user-select>{{detail.content}}</text>
+        <view wx:if="{{detail.images && detail.images.length}}" class="detail-page__imgs {{detail.images.length === 1 ? 'detail-page__imgs--single' : detail.images.length === 2 || detail.images.length === 4 ? 'detail-page__imgs--two' : ''}}">
           <image
             wx:for="{{detail.images}}"
             wx:key="*this"
@@ -74,18 +74,27 @@
             bindtap="onPreviewImage"
           />
         </view>
-        <text wx:if="{{detail.content}}" class="detail-page__content" user-select>{{detail.content}}</text>
       </view>
 
-      <view class="detail-page__section">评论</view>
-
+      <view id="life-comments" class="detail-page__comments">
+        <view class="detail-page__section">
+          <view class="detail-page__section-label"><text>评论</text><text class="detail-page__comment-count">{{detail.commentCount || 0}}</text></view>
+          <view class="detail-page__write-comment" bindtap="openComposer" aria-role="button">写评论</view>
+        </view>
       <comment-list
+        reading-layout
+        focus-comment-id="{{focusedCommentId}}"
         items="{{comments}}"
         loading="{{commentLoading}}"
+        initial-load-error="{{commentInitialError}}"
         loading-more="{{commentLoadingMore}}"
         load-more-error="{{commentLoadMoreError}}"
         finished="{{commentFinished}}"
         default-reply-limit="{{2}}"
+        empty-title="还没有评论"
+        empty-desc="分享你的想法，聊聊这次生活分享"
+        empty-action-text="写第一条评论"
+        bind:emptyaction="openComposer"
         bind:retry="onCommentRetry"
         bind:like="onCommentLike"
         bind:commentmore="onCommentMore"
@@ -93,12 +102,15 @@
         bind:loadreplies="onCommentLoadReplies"
         bind:tapauthor="onAuthorTap"
       />
+      </view>
 
       <view class="detail-page__foot-spacer" />
     </view>
 
     <detail-action-bar
       fixed
+      navigate-comments
+      composer-placeholder="写评论…"
       liked="{{detail.liked}}"
       collected="{{detail.collected}}"
       like-count="{{detail.likeCount}}"
@@ -108,11 +120,16 @@
       bind:like="onDetailLike"
       bind:collect="onDetailCollect"
       bind:composeropen="openComposer"
+      bind:commenttap="onScrollToComments"
     />
 
-    <view wx:if="{{composerVisible}}" class="comment-sheet">
+    <view wx:if="{{composerVisible}}" class="comment-sheet comment-sheet--reading">
       <view class="comment-sheet__mask" bindtap="closeComposer" />
       <view class="comment-sheet__panel" catchtap="onComposerSheetPanelTap">
+        <view class="comment-sheet__header">
+          <text class="comment-sheet__title">{{replyTargetNick ? '回复评论' : '写评论'}}</text>
+          <view class="comment-sheet__close" bindtap="closeComposer" aria-role="button" aria-label="关闭评论输入"><view class="comment-sheet__close-icon" /></view>
+        </view>
         <view wx:if="{{replyTargetNick}}" class="comment-sheet__reply-bar">
           <text class="comment-sheet__reply-text">
             回复 <text class="comment-sheet__reply-nick">@{{replyTargetNick}}</text>
@@ -123,6 +140,7 @@
           <text class="comment-sheet__reply-text">{{pendingSubmissionMessage}}</text>
         </view>
         <comment-composer
+          reading-layout
           value="{{composerValue}}"
           submitting="{{composerSubmitting}}"
           placeholder="{{replyPlaceholder}}"

@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const route_1 = require("../../constants/route");
 const request_1 = require("../../constants/request");
 const user_content_service_1 = require("../../services/user-content.service");
 const feed_error_1 = require("../../utils/feed-error");
@@ -9,6 +10,7 @@ const content_card_list_1 = require("../../utils/content-card-list");
 const content_card_navigate_1 = require("../../utils/content-card-navigate");
 Page({
     data: {
+        navBarTotal: 91,
         list: [],
         loading: true,
         refreshing: false,
@@ -28,6 +30,20 @@ Page({
     onLoad() {
         void this.loadFirstPage();
     },
+    onNavMetrics(e) {
+        const totalHeight = Number(e.detail?.totalHeight);
+        if (Number.isFinite(totalHeight) && totalHeight > 0) {
+            this.setData({ navBarTotal: totalHeight });
+        }
+    },
+    onBack() {
+        if (getCurrentPages().length > 1) {
+            wx.navigateBack();
+        }
+        else {
+            wx.switchTab({ url: route_1.ROUTES.MINE });
+        }
+    },
     onShow() {
         (0, page_refresh_1.handleMineListPageOnShow)(this, () => {
             void this.loadFirstPage();
@@ -41,8 +57,7 @@ Page({
         if (this.data.loading ||
             this.data.refreshing ||
             this.data.loadingMore ||
-            this.data.finished ||
-            !this.data.list.length) {
+            this.data.finished) {
             return;
         }
         void this.loadMore();
@@ -141,7 +156,7 @@ Page({
             this.setData({
                 list,
                 current: 1,
-                finished: !hasMore || list.length < this.data.pageSize,
+                finished: !hasMore,
                 loading: false,
                 errorType: '',
                 errorMessage: '',
@@ -178,8 +193,7 @@ Page({
         if (this.data.loading ||
             this.data.refreshing ||
             this.data.loadingMore ||
-            this.data.finished ||
-            !this.data.list.length) {
+            this.data.finished) {
             return;
         }
         this._loadMoreLock = true;
@@ -203,7 +217,7 @@ Page({
             this.setData({
                 list: merged,
                 current: next,
-                finished: !hasMore || nextList.length < this.data.pageSize,
+                finished: !hasMore,
             });
         }
         catch {

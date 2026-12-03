@@ -1,5 +1,10 @@
-<view class="bh">
-  <view wx:if="{{list.length > 0}}" class="bh__bar card">
+<view class="assets-page">
+  <view class="assets__navbar">
+    <quanta-navbar title="浏览历史" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
+<view class="assets__body bh">
+  <view wx:if="{{list.length > 0}}" class="bh__bar">
     <text class="bh__bar-text">浏览记录</text>
     <view
       class="bh__clear {{clearing ? 'bh__clear--disabled' : ''}}"
@@ -10,7 +15,7 @@
 
   <feed-skeleton wx:if="{{loading && !refreshing && list.length === 0}}" variant="assets" />
 
-  <view wx:elif="{{errorType && list.length === 0}}" class="bh__state">
+  <view wx:elif="{{errorType && list.length === 0}}" class="bh__state assets__state">
     <state-block
       type="{{errorType}}"
       title="{{stateTitle}}"
@@ -20,13 +25,15 @@
     />
   </view>
 
-  <view wx:elif="{{!loading && !errorType && list.length === 0}}" class="bh__state">
+  <view wx:elif="{{!loading && !errorType && list.length === 0 && finished}}" class="bh__state assets__state">
     <state-block type="empty" variant="bulletin" title="暂无浏览历史" description="浏览帖子后会自动记录在这里" />
   </view>
 
   <view wx:else class="bh__feed content-reveal">
-    <view class="bh__cards">
+    <view class="bh__cards assets__cards">
       <content-card
+        theme="quanta"
+        layout="assets"
         wx:for="{{list}}"
         wx:key="contentId"
         item="{{item}}"
@@ -38,13 +45,16 @@
         bind:interactionchange="onCardInteractionChange"
       />
     </view>
+    <button wx:if="{{!list.length && !finished && !loadingMore && !loadMoreError}}"
+      size="mini" bindtap="onFooterRetry">继续查看历史</button>
     <page-list-footer
-      visible="{{list.length > 0}}"
+      visible="{{list.length > 0 || loadMoreError || loadingMore}}"
       loading-more="{{loadingMore}}"
       load-error="{{loadMoreError}}"
       finished="{{finished}}"
       bind:retry="onFooterRetry"
     />
-    <view class="bh__safe-bottom" />
+    <view class="bh__safe-bottom assets__safe-bottom" />
   </view>
+</view>
 </view>

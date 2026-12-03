@@ -1,4 +1,4 @@
-<view class="tabs">
+<view class="tabs tabs--{{theme}}">
   <view
     wx:for="{{tabs}}"
     wx:key="key"

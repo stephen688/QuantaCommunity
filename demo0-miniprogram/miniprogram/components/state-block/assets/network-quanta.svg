@@ -1,0 +1,30 @@
+<svg width="180" height="150" viewBox="0 0 180 150" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="halo" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(90 76) rotate(90) scale(64 78)">
+      <stop stop-color="#FFE9D9" />
+      <stop offset="0.58" stop-color="#FFF0E6" stop-opacity="0.62" />
+      <stop offset="1" stop-color="#FFF0E6" stop-opacity="0" />
+    </radialGradient>
+    <filter id="paper-shadow" x="35" y="25" width="110" height="99" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#A76E41" flood-opacity="0.08" />
+    </filter>
+  </defs>
+
+  <ellipse cx="90" cy="76" rx="78" ry="64" fill="url(#halo)" />
+
+  <g transform="rotate(-7 89 76)" filter="url(#paper-shadow)">
+    <rect x="49" y="38" width="82" height="72" rx="14" fill="#FFFAF5" stroke="#EFCDB4" stroke-width="2" />
+    <path d="M66 64H104" stroke="#E3BDA0" stroke-width="4" stroke-linecap="round" />
+    <path d="M66 80H96" stroke="#E3BDA0" stroke-width="4" stroke-linecap="round" />
+    <path d="M66 96H84" stroke="#F1D8C3" stroke-width="4" stroke-linecap="round" />
+  </g>
+
+  <circle cx="135" cy="44" r="9" fill="#FFF6EE" stroke="#F7BC90" stroke-width="3" />
+  <circle cx="135" cy="44" r="3" fill="#DF9D6A" />
+  <path d="M123 70C130 62 141 62 148 69" stroke="#DF9D6A" stroke-width="3" stroke-linecap="round" />
+  <path d="M128 77C132 73 137 73 141 77" stroke="#F0B383" stroke-width="3" stroke-linecap="round" />
+  <path d="M149 68L145 68L147 72" stroke="#DF9D6A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+
+  <circle cx="39" cy="107" r="5" fill="#F7BC90" stroke="#FFF6EE" stroke-width="3" />
+  <path d="M48 104C54 99 59 99 64 103" stroke="#EABF9D" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 6" />
+</svg>

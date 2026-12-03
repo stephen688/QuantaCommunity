@@ -1,4 +1,5 @@
 import { CONTENT_TYPE_LIFE } from '../../constants/content';
+import { focusNotificationComment, type PendingNotificationFocus } from '../../utils/notification-comment-focus';
 import {
   deleteContent,
   getContentDetail,
@@ -41,6 +42,7 @@ import {
 import { feedFullScreenError } from '../../utils/feed-error';
 import type { RequestFailure } from '../../utils/request';
 import { pickReportType } from '../../utils/report-flow';
+import { buildContentActionSheetItems, canDeleteContent } from '../../utils/content-actions';
 import { ROUTES } from '../../constants/route';
 import {
   createPageRefreshSnapshot,
@@ -77,8 +79,10 @@ type PageData = {
   commentLoading: boolean;
   commentLoadingMore: boolean;
   commentLoadMoreError: boolean;
+  commentInitialError: boolean;
   commentFinished: boolean;
   commentPageNum: number;
+  focusedCommentId: number;
   composerValue: string;
   composerSubmitting: boolean;
   replyPlaceholder: string;
@@ -131,8 +135,10 @@ Page({
     commentLoading: false,
     commentLoadingMore: false,
     commentLoadMoreError: false,
+    commentInitialError: false,
     commentFinished: true,
     commentPageNum: 1,
+    focusedCommentId: 0,
     composerValue: '',
     composerSubmitting: false,
     replyPlaceholder: '友善评论，文明发言',
@@ -155,6 +161,10 @@ Page({
   _refreshSnapshot: createPageRefreshSnapshot() as PageRefreshSnapshot,
   _pendingSubmission: null as PendingSubmission<CommentAddDTO> | null,
   _submissionRestoreChecked: false,
+  _notificationFocus: null as PendingNotificationFocus | null,
+  _commentResetEpoch: 0,
+
+  onUnload() { this._notificationFocus = null; this._commentResetEpoch++; },
 
   onLoad(query: Record<string, string | undefined>) {
     const id = parseDetailContentId(query.contentId);
@@ -168,6 +178,8 @@ Page({
       return;
     }
     this.setData({ contentIdNum: id, invalidId: false, contentDeleted: false });
+    const commentId = parseDetailContentId(query.commentId);
+    this._notificationFocus = commentId ? { commentId, reply: query.reply === '1' } : null;
     this._submissionRestoreChecked = false;
     void this.syncCurrentUser();
     void this.loadDetail(false);
@@ -263,12 +275,13 @@ Page({
     if (!cid || !this.data.detail || this.data.typeMismatch) {
       return;
     }
+    const itemList = buildContentActionSheetItems(this.data.detail.authorId);
     wx.showActionSheet({
-      itemList: ['举报内容', '删除内容'],
+      itemList,
       success: (sheet) => {
-        if (sheet.tapIndex === 0) {
+        if (itemList[sheet.tapIndex] === '举报帖子') {
           void this.runContentReport(cid);
-        } else if (sheet.tapIndex === 1) {
+        } else if (itemList[sheet.tapIndex] === '删除帖子') {
           this.confirmDeleteContent(cid);
         }
       },
@@ -289,13 +302,16 @@ Page({
   },
 
   confirmDeleteContent(contentId: number) {
+    if (this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+      !canDeleteContent(this.data.detail?.authorId)) return;
     wx.showModal({
       title: '删除内容',
       content: '删除后不可恢复，确定删除该内容吗？',
       confirmText: '删除',
       confirmColor: '#e54d42',
       success: (modal) => {
-        if (!modal.confirm) {
+        if (!modal.confirm || this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+          !canDeleteContent(this.data.detail?.authorId)) {
           return;
         }
         void (async () => {
@@ -406,10 +422,12 @@ Page({
   },
 
   runCommentsReset(silent: boolean): Promise<void> {
+    const epoch = ++this._commentResetEpoch;
     const cid = this.data.contentIdNum;
     if (!cid || this.data.typeMismatch) {
       return Promise.resolve();
     }
+    this.setData({ commentInitialError: false });
     if (!silent) {
       this.setData({
         commentPageNum: 1,
@@ -429,13 +447,14 @@ Page({
       contentId: cid,
       pageNum: 1,
       pageSize: DETAIL_COMMENT_PAGE_SIZE,
-    }).then((res) => {
+    }).then(async (res) => {
+      if (epoch !== this._commentResetEpoch) return;
       if (!res.ok) {
         if (!silent) {
           wx.showToast({ title: res.message.slice(0, 14) || '评论加载失败', icon: 'none' });
-          this.setData({ commentLoading: false, comments: [], commentFinished: true });
+          this.setData({ commentLoading: false, comments: [], commentFinished: true, commentInitialError: true });
         } else {
-          this.setData({ commentLoading: false });
+          this.setData({ commentLoading: false, commentInitialError: this.data.comments.length === 0 });
         }
         return;
       }
@@ -447,6 +466,7 @@ Page({
         commentFinished: finished,
         commentPageNum: 1,
       });
+      await focusNotificationComment(this, cid, CONTENT_TYPE_LIFE);
     });
   },
 
@@ -796,6 +816,10 @@ Page({
     });
   },
 
+  onScrollToComments() {
+    wx.pageScrollTo({ selector: '#life-comments', duration: 240 });
+  },
+
   closeComposer() {
     this.setData({ composerVisible: false, composerAutoFocus: false });
   },
@@ -811,7 +835,7 @@ Page({
   },
 
   onCommentRetry() {
-    void this.loadComments(false);
+    void this.loadComments(this.data.commentInitialError);
   },
 
   onCommentReply(e: WechatMiniprogram.CustomEvent<{ commentId?: number; userId?: number; nickName?: string }>) {

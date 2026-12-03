@@ -8,6 +8,9 @@
     "comment-list": "/components/comment-list/index",
     "state-block": "/components/state-block/index",
     "author-row": "/components/author-row/index",
-    "feed-skeleton": "/components/feed-skeleton/index"
-  }
+    "feed-skeleton": "/components/feed-skeleton/index",
+    "quanta-navbar": "/components/quanta-navbar/index"
+  },
+  "navigationStyle": "custom",
+  "backgroundColor": "#f6f7f9"
 }

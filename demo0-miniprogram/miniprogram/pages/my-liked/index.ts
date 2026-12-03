@@ -1,3 +1,4 @@
+import { ROUTES } from '../../constants/route';
 import { DEFAULT_PAGE_SIZE } from '../../constants/request';
 import { getMyLikedList } from '../../services/user-content.service';
 import type { ApiErrorType } from '../../types/api';
@@ -14,6 +15,7 @@ import { navigateFromContentCardEvent } from '../../utils/content-card-navigate'
 
 Page({
   data: {
+    navBarTotal: 91,
     list: [] as ContentCardModel[],
     loading: true,
     refreshing: false,
@@ -33,6 +35,21 @@ Page({
 
   onLoad() {
     void this.loadFirstPage();
+  },
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const totalHeight = Number(e.detail?.totalHeight);
+    if (Number.isFinite(totalHeight) && totalHeight > 0) {
+      this.setData({ navBarTotal: totalHeight });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.MINE });
+    }
   },
 
   onShow() {

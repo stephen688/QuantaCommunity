@@ -1,3 +1,5 @@
+import { getAiSummaryPreview } from '../../utils/ai-summary-text';
+
 Component({
   properties: {
     keyword: {
@@ -24,20 +26,25 @@ Component({
       type: String,
       value: '',
     },
+    theme: {
+      type: String,
+      value: 'default',
+    },
   },
   data: {
     showFooterHint: false,
+    previewText: '',
   },
   observers: {
     summary(s: string) {
       const t = typeof s === 'string' ? s.trim() : '';
-      this.setData({ showFooterHint: Boolean(t) });
+      this.setData({ showFooterHint: Boolean(t), previewText: getAiSummaryPreview(t) });
     },
   },
   lifetimes: {
     attached() {
       const t = typeof this.data.summary === 'string' ? this.data.summary.trim() : '';
-      this.setData({ showFooterHint: Boolean(t) });
+      this.setData({ showFooterHint: Boolean(t), previewText: getAiSummaryPreview(t) });
     },
   },
   methods: {

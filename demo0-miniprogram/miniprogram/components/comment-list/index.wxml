@@ -1,5 +1,9 @@
-<view class="cl">
+<view class="cl {{readingLayout ? 'cl--reading' : ''}}">
   <view wx:if="{{initialLoading}}" class="cl__loading">加载评论中…</view>
+
+  <view wx:elif="{{showInitialError}}" class="cl__state">
+    <state-block type="network" title="评论加载失败" description="点一下重新加载评论" actionText="重新加载" bind:action="onFooterRetry" />
+  </view>
 
   <view wx:elif="{{showEmpty}}" class="cl__state">
     <state-block
@@ -16,7 +20,8 @@
       <view
         wx:for="{{rows}}"
         wx:key="_rowKey"
-        class="cl__item card"
+        id="cl-comment-{{item.commentId}}"
+        class="cl__item card {{focusCommentId === item.commentId ? 'cl__item--focused' : ''}}"
         bindlongpress="onLongPressMore"
         data-id="{{item.commentId}}"
         data-user-id="{{item.userId}}"
@@ -69,13 +74,15 @@
               catchlongpress="onStopLongPress"
               data-id="{{item.commentId}}"
             >
-              <view class="cl__like-icon" aria-hidden="true" />
+              <image wx:if="{{readingLayout}}" class="cl__like-img" src="{{item.liked ? '/pages/home/components/feed-card/assets/like-active.svg' : '/pages/home/components/feed-card/assets/like.svg'}}" mode="aspectFit" aria-hidden="true" />
+              <view wx:else class="cl__like-icon" aria-hidden="true" />
               <text class="cl__like-num">{{item._likeText}}</text>
             </view>
             <text
               wx:if="{{showMore}}"
               class="cl__more"
               catchtap="onMoreTap"
+              catchlongpress="onStopLongPress"
               data-id="{{item.commentId}}"
               data-user-id="{{item.userId}}"
             >更多</text>
@@ -87,8 +94,9 @@
             <view
               wx:for="{{item._showExpanded ? item._expandedReplies : item._collapsedReplies}}"
               wx:key="_rowKey"
-              class="cl__reply-row"
-              bindlongpress="onLongPressMore"
+              id="cl-comment-{{item.commentId}}"
+              class="cl__reply-row {{focusCommentId === item.commentId ? 'cl__reply-row--focused' : ''}}"
+              catchlongpress="onLongPressMore"
               data-id="{{item.commentId}}"
               data-user-id="{{item.userId}}"
               data-depth="1"
@@ -144,7 +152,8 @@
                     catchlongpress="onStopLongPress"
                     data-id="{{item.commentId}}"
                   >
-                    <view class="cl__like-icon" aria-hidden="true" />
+                    <image wx:if="{{readingLayout}}" class="cl__like-img" src="{{item.liked ? '/pages/home/components/feed-card/assets/like-active.svg' : '/pages/home/components/feed-card/assets/like.svg'}}" mode="aspectFit" aria-hidden="true" />
+                    <view wx:else class="cl__like-icon" aria-hidden="true" />
                     <text class="cl__like-num">{{item._likeText}}</text>
                   </view>
                 </view>
@@ -157,6 +166,7 @@
             hover-class="cl__reply-err--hover"
             data-comment-id="{{item.commentId}}"
             catchtap="onRetryReplies"
+            catchlongpress="onStopLongPress"
           >
             <text class="cl__reply-err-text">回复加载失败，点此重试</text>
           </view>
@@ -168,8 +178,10 @@
             data-comment-id="{{item.commentId}}"
             data-expanded="{{item._showExpanded}}"
             catchtap="onToggleReplies"
+            catchlongpress="onStopLongPress"
           >
             <text class="cl__toggle-text">{{item._expandText}}</text>
+            <view wx:if="{{readingLayout && !item._replyLoading}}" class="cl__toggle-chevron {{item._showExpanded ? 'cl__toggle-chevron--up' : ''}}" aria-hidden="true" />
           </view>
         </view>
       </view>

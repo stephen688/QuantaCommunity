@@ -1,8 +1,13 @@
 {
   "navigationBarTitleText": "搜索结果",
+  "navigationStyle": "custom",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F6F7F9",
   "enablePullDownRefresh": true,
   "backgroundTextStyle": "dark",
   "usingComponents": {
+    "quanta-navbar": "/components/quanta-navbar/index",
+    "search-input-bar": "/components/search-input-bar/index",
     "content-type-tabs": "/components/content-type-tabs/index",
     "ai-summary-card": "/components/ai-summary-card/index",
     "feed-skeleton": "/components/feed-skeleton/index",

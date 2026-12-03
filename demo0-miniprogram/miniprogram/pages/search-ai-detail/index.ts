@@ -13,6 +13,7 @@ import {
 import type { ApiErrorType } from '../../types/api';
 import type { ContentCardModel } from '../../types/content';
 import { feedFullScreenError } from '../../utils/feed-error';
+import { parseAiSummary } from '../../utils/ai-summary-text';
 import { navigateToUserProfileFromEvent } from '../../utils/user-profile-nav';
 import { patchContentCardInList } from '../../utils/content-card-list';
 import { navigateFromContentCardEvent } from '../../utils/content-card-navigate';
@@ -42,20 +43,34 @@ function parseFilterFromQuery(q: Record<string, string | undefined>): ContentTyp
 
 function filterLabel(filter: ContentTypeFilter): string {
   if (filter === CONTENT_TYPE_LIFE) {
-    return '生活';
+    return '生活分区';
   }
   if (filter === CONTENT_TYPE_PROFESSIONAL) {
-    return '专业';
+    return '专业分区';
   }
-  return '全部';
+  return '全部分区';
 }
+
+function buildSearchUrl(keyword: string, filter: ContentTypeFilter): string {
+  let url = `/pages/search/index?keyword=${encodeURIComponent(keyword)}`;
+  if (filter === CONTENT_TYPE_LIFE) {
+    url += '&contentType=1';
+  } else if (filter === CONTENT_TYPE_PROFESSIONAL) {
+    url += '&contentType=2';
+  }
+  return url;
+}
+
+let detailPageToken = 0;
 
 Page({
   data: {
     keyword: '',
     filter: CONTENT_TYPE_ALL as ContentTypeFilter,
-    filterLabel: '全部',
+    filterLabel: '全部分区',
     summary: '',
+    summaryBlocks: [] as ReturnType<typeof parseAiSummary>,
+    sourceCount: 0,
     emptyHint: '',
     sourceList: [] as ContentCardModel[],
     loading: true,
@@ -63,6 +78,8 @@ Page({
     errorMessage: '',
     stateTitle: '',
     stateActionText: '',
+    navBarTotal: 68,
+    scrollHeight: 599,
   },
 
   onLoad(query: Record<string, string | undefined>) {
@@ -71,6 +88,8 @@ Page({
     if (!keyword) {
       this.setData({
         loading: false,
+        summaryBlocks: [],
+        sourceCount: 0,
         ...feedFullScreenError({
           ok: false,
           errorType: 'invalidData',
@@ -85,6 +104,33 @@ Page({
       filterLabel: filterLabel(filter),
     });
     void this.load();
+  },
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const totalHeight = Number(e.detail?.totalHeight);
+    if (!Number.isFinite(totalHeight) || totalHeight <= 0) {
+      return;
+    }
+    let windowHeight = 667;
+    try {
+      const info = wx.getWindowInfo?.();
+      windowHeight = Number(info?.windowHeight) || Number(wx.getSystemInfoSync?.().windowHeight) || windowHeight;
+    } catch {
+      // Keep the small-screen fallback when the navigation APIs are unavailable.
+    }
+    this.setData({
+      navBarTotal: totalHeight,
+      scrollHeight: Math.max(1, windowHeight - totalHeight),
+    });
+  },
+
+  onBackToSearch() {
+    const pages = getCurrentPages();
+    if (pages.length > 1) {
+      wx.navigateBack();
+      return;
+    }
+    wx.navigateTo({ url: buildSearchUrl(this.data.keyword, this.data.filter) });
   },
 
   onStateAction() {
@@ -110,6 +156,7 @@ Page({
   },
 
   async load() {
+    const token = ++detailPageToken;
     const { keyword, filter } = this.data;
     this.setData({
       loading: true,
@@ -118,11 +165,16 @@ Page({
       stateTitle: '',
       stateActionText: '',
       summary: '',
+      summaryBlocks: [],
+      sourceCount: 0,
       emptyHint: '',
       sourceList: [],
     });
     try {
       const res = await ragSearchContent(buildRagSearchRequest(keyword, filter, true));
+      if (token !== detailPageToken) {
+        return;
+      }
       if (!res.ok) {
         this.setData({
           loading: false,
@@ -136,6 +188,8 @@ Page({
       this.setData({
         loading: false,
         summary,
+        summaryBlocks: parseAiSummary(summary),
+        sourceCount: ai.sourceCount,
         sourceList,
         emptyHint: ai.errorMessage || '',
         errorType: '',
@@ -144,6 +198,9 @@ Page({
         stateActionText: '',
       });
     } catch {
+      if (token !== detailPageToken) {
+        return;
+      }
       this.setData({
         loading: false,
         ...feedFullScreenError({

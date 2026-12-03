@@ -1,7 +1,37 @@
-<view class="cc card" hover-class="hover-scale" bindtap="onTap">
-  <view wx:if="{{auditLabel}}" class="cc__audit cc__audit--{{auditTone}}">{{auditLabel}}</view>
+<view
+  class="cc card {{isQuantaTheme ? 'cc--quanta' : ''}} {{isSearchLayout ? 'cc--search' : ''}} {{isSourceLayout ? 'cc--source' : ''}} {{isAssetsLayout ? 'cc--assets' : ''}}"
+  hover-class="{{showQuantaPresentation ? 'hover-opacity' : 'hover-scale'}}"
+  bindtap="onTap"
+>
+  <view wx:if="{{auditLabel && !isAssetsLayout}}" class="cc__audit cc__audit--{{auditTone}}">{{auditLabel}}</view>
+  <view
+    wx:if="{{showSearchAuthor}}"
+    class="cc__search-head"
+    catchtap="onSearchAuthorTap"
+  >
+    <view class="cc__search-author">
+      <image
+        wx:if="{{searchAuthorAvatar}}"
+        class="cc__search-avatar"
+        src="{{searchAuthorAvatar}}"
+        mode="aspectFill"
+      />
+      <view wx:else class="cc__search-avatar cc__search-avatar--placeholder">
+        <text>{{searchAuthorLetter}}</text>
+      </view>
+      <view class="cc__search-identity">
+        <text class="cc__search-name">{{searchAuthorName}}</text>
+        <text wx:if="{{searchAuthorSubtitle}}" class="cc__search-subtitle">{{searchAuthorSubtitle}}</text>
+      </view>
+    </view>
+    <view wx:if="{{isAssetsLayout}}" class="cc__assets-meta">
+      <text wx:if="{{showSearchAuthorTime && searchAuthorTime}}" class="cc__search-time">{{searchAuthorTime}}</text>
+      <text wx:if="{{auditLabel}}" class="cc__audit cc__audit--{{auditTone}}">{{auditLabel}}</text>
+    </view>
+    <text wx:elif="{{showSearchAuthorTime && searchAuthorTime}}" class="cc__search-time">{{searchAuthorTime}}</text>
+  </view>
   <author-row
-    wx:if="{{showAuthor}}"
+    wx:elif="{{showAuthor}}"
     nickname="{{item.authorName}}"
     avatarUrl="{{item.authorAvatar || ''}}"
     time="{{item.createTime}}"
@@ -12,8 +42,66 @@
     bind:tapauthor="onAuthorRowTap"
   />
 
-  <block wx:if="{{isLife}}">
-    <view wx:if="{{item.title}}" class="cc__title">{{item.title}}</view>
+  <block wx:if="{{isLife && isCompactLayout}}">
+    <view class="cc__pro-main cc__compact-main">
+      <view class="cc__pro-text">
+        <view wx:if="{{showSearchTitle}}" class="cc__title cc__title--search">
+          <text
+            wx:for="{{titleFragments}}"
+            wx:for-item="fragment"
+            wx:key="index"
+            class="{{fragment.highlighted ? 'cc__highlight' : ''}}"
+          >{{fragment.text}}</text>
+        </view>
+        <view wx:elif="{{item.title}}" class="cc__title">{{item.title}}</view>
+        <view wx:if="{{authorUnderTitle && !showAuthor}}" class="cc__author-below">
+          <author-row
+            nickname="{{item.authorName}}"
+            avatarUrl="{{item.authorAvatar || ''}}"
+            time="{{item.createTime}}"
+            quantaBatch="{{item.quantaBatch || ''}}"
+            quantaDepartment="{{item.quantaDepartment || ''}}"
+            userId="{{item.authorId}}"
+            clickable="{{true}}"
+            compact="{{true}}"
+            bind:tapauthor="onAuthorRowTap"
+          />
+        </view>
+        <view wx:if="{{showSearchSummary}}" class="cc__summary cc__summary--search">
+          <text
+            wx:for="{{summaryFragments}}"
+            wx:for-item="fragment"
+            wx:key="index"
+            class="{{fragment.highlighted ? 'cc__highlight' : ''}}"
+          >{{fragment.text}}</text>
+        </view>
+        <view wx:elif="{{showSummary && summary}}" class="cc__summary">{{summary}}</view>
+      </view>
+      <image
+        wx:if="{{imageList.length}}"
+        class="cc__pro-thumb"
+        src="{{imageList[0]}}"
+        mode="aspectFill"
+        lazy-load
+      />
+    </view>
+    <view wx:if="{{!showAuthor && !authorUnderTitle}}" class="cc__meta">
+      <text class="cc__meta-name">{{item.authorName}}</text>
+      <text wx:if="{{metaTimeText}}" class="cc__meta-dot">·</text>
+      <text wx:if="{{metaTimeText}}" class="cc__meta-time">{{metaTimeText}}</text>
+    </view>
+  </block>
+
+  <block wx:elif="{{isLife}}">
+    <view wx:if="{{showSearchTitle}}" class="cc__title cc__title--search">
+      <text
+        wx:for="{{titleFragments}}"
+        wx:for-item="fragment"
+        wx:key="index"
+        class="{{fragment.highlighted ? 'cc__highlight' : ''}}"
+      >{{fragment.text}}</text>
+    </view>
+    <view wx:elif="{{item.title}}" class="cc__title">{{item.title}}</view>
     <view wx:if="{{authorUnderTitle && !showAuthor}}" class="cc__author-below">
       <author-row
         nickname="{{item.authorName}}"
@@ -27,11 +115,25 @@
         bind:tapauthor="onAuthorRowTap"
       />
     </view>
-    <view wx:if="{{summary}}" class="cc__summary">{{summary}}</view>
-    <view wx:if="{{hasSingleImage}}" class="cc__single">
+    <view wx:if="{{showSearchSummary}}" class="cc__summary cc__summary--search">
+      <text
+        wx:for="{{summaryFragments}}"
+        wx:for-item="fragment"
+        wx:key="index"
+        class="{{fragment.highlighted ? 'cc__highlight' : ''}}"
+      >{{fragment.text}}</text>
+    </view>
+    <view wx:elif="{{showSummary && summary}}" class="cc__summary">{{summary}}</view>
+    <view wx:if="{{isAssetsLayout && imageList.length}}" class="cc__assets-photos {{hasSingleImage ? 'cc__assets-photos--single' : ''}}">
+      <view wx:for="{{assetImageList}}" wx:for-item="photo" wx:for-index="photoIndex" wx:key="*this" class="cc__assets-photo-wrap">
+        <image class="cc__assets-photo" src="{{photo}}" mode="aspectFill" lazy-load />
+        <text wx:if="{{extraImageCount && photoIndex === 1}}" class="cc__assets-photo-count">+{{extraImageCount}}</text>
+      </view>
+    </view>
+    <view wx:elif="{{hasSingleImage}}" class="cc__single">
       <image class="cc__single-img" src="{{imageList[0]}}" mode="aspectFill" lazy-load />
     </view>
-    <scroll-view wx:if="{{hasMultiImages}}" class="cc__gallery" scroll-x enhanced show-scrollbar="{{false}}">
+    <scroll-view wx:if="{{hasMultiImages && !isAssetsLayout}}" class="cc__gallery" scroll-x enhanced show-scrollbar="{{false}}">
       <view class="cc__gallery-track">
         <image
           wx:for="{{imageList}}"
@@ -53,7 +155,15 @@
   <block wx:elif="{{isPro}}">
     <view class="cc__pro-main">
       <view class="cc__pro-text">
-        <view wx:if="{{item.title}}" class="cc__title">{{item.title}}</view>
+        <view wx:if="{{showSearchTitle}}" class="cc__title cc__title--search">
+          <text
+            wx:for="{{titleFragments}}"
+            wx:for-item="fragment"
+            wx:key="index"
+            class="{{fragment.highlighted ? 'cc__highlight' : ''}}"
+          >{{fragment.text}}</text>
+        </view>
+        <view wx:elif="{{item.title}}" class="cc__title">{{item.title}}</view>
         <view wx:if="{{authorUnderTitle && !showAuthor}}" class="cc__author-below">
           <author-row
             nickname="{{item.authorName}}"
@@ -67,7 +177,15 @@
             bind:tapauthor="onAuthorRowTap"
           />
         </view>
-        <view wx:if="{{summary}}" class="cc__summary">{{summary}}</view>
+        <view wx:if="{{showSearchSummary}}" class="cc__summary cc__summary--search">
+          <text
+            wx:for="{{summaryFragments}}"
+            wx:for-item="fragment"
+            wx:key="index"
+            class="{{fragment.highlighted ? 'cc__highlight' : ''}}"
+          >{{fragment.text}}</text>
+        </view>
+        <view wx:elif="{{showSummary && summary}}" class="cc__summary">{{summary}}</view>
       </view>
       <image
         wx:if="{{imageList.length}}"
@@ -77,7 +195,11 @@
         lazy-load
       />
     </view>
-    <view wx:if="{{showAnswer}}" class="cc__answer">{{answerText}}</view>
+    <view wx:if="{{showAnswer && !isSourceLayout}}" class="cc__answer">
+      <text wx:if="{{showQuantaPresentation}}">{{answerActionText}}</text>
+      <text wx:else>{{answerText}}</text>
+      <text wx:if="{{showQuantaPresentation}}" class="cc__answer-chevron" aria-hidden="true">›</text>
+    </view>
     <view wx:if="{{!showAuthor && !authorUnderTitle}}" class="cc__meta">
       <text class="cc__meta-name">{{item.authorName}}</text>
       <text wx:if="{{metaTimeText}}" class="cc__meta-dot">·</text>
@@ -90,7 +212,12 @@
     <view class="cc__summary">无法展示该卡片</view>
   </block>
 
-  <view class="cc__stats">
+  <view wx:if="{{isSourceLayout}}" class="cc__answer cc__source-action">
+    <text>{{sourceActionText}}</text>
+    <text class="cc__answer-chevron" aria-hidden="true">›</text>
+  </view>
+
+  <view wx:if="{{showStats}}" class="cc__stats">
     <view class="cc__stats-left">
       <view
         class="cc__stat {{liked ? 'cc__stat--active' : ''}}"
@@ -99,7 +226,7 @@
       >
         <image
           class="cc__stat-img"
-          src="{{liked ? '/images/detail-action-bar/like-active.svg' : '/images/detail-action-bar/like.svg'}}"
+          src="{{showQuantaPresentation ? (liked ? '/images/quanta-search/like-active.svg' : '/images/quanta-search/like.svg') : (liked ? '/images/detail-action-bar/like-active.svg' : '/images/detail-action-bar/like.svg')}}"
           mode="aspectFit"
           aria-hidden="true"
         />
@@ -108,7 +235,7 @@
       <view class="cc__stat cc__stat--comment" hover-class="hover-opacity" catchtap="onCommentTap">
         <image
           class="cc__stat-img"
-          src="/images/detail-action-bar/comment.svg"
+          src="{{showQuantaPresentation ? '/images/quanta-search/comment.svg' : '/images/detail-action-bar/comment.svg'}}"
           mode="aspectFit"
           aria-hidden="true"
         />
@@ -122,11 +249,11 @@
     >
       <image
         class="cc__stat-img"
-        src="{{collected ? '/images/detail-action-bar/collect-active.svg' : '/images/detail-action-bar/collect.svg'}}"
+        src="{{showQuantaPresentation ? (collected ? '/images/quanta-search/bookmark-active.svg' : '/images/quanta-search/bookmark.svg') : (collected ? '/images/detail-action-bar/collect-active.svg' : '/images/detail-action-bar/collect.svg')}}"
         mode="aspectFit"
         aria-hidden="true"
       />
-      <text class="cc__stat-num">{{collectText}}</text>
+      <text wx:if="{{!isSearchLayout && !isAssetsLayout}}" class="cc__stat-num">{{collectText}}</text>
     </view>
   </view>
 </view>

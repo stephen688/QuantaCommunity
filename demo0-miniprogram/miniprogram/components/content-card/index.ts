@@ -4,8 +4,18 @@ import { ensureLoggedIn } from '../../services/auth.service';
 import { setContentLike, setContentCollect } from '../../services/interaction.service';
 import type { ContentCardModel } from '../../types/content';
 import type { CollectResultVO, LikeResultVO } from '../../types/interaction';
-import { formatCompactNumber, formatRelativeTime, formatSummary } from '../../utils/format';
+import {
+  formatAuthorSubtitle,
+  formatCompactNumber,
+  formatRelativeTime,
+  formatSummary,
+} from '../../utils/format';
 import { normalizeImages } from '../../utils/image';
+import {
+  fragmentsToText,
+  parseSearchHighlight,
+  type SearchTextFragment,
+} from '../../utils/search-highlight';
 
 Component({
   properties: {
@@ -32,6 +42,21 @@ Component({
       type: Boolean,
       value: true,
     },
+    /** Quanta 视觉主题；默认值保留既有卡片外观。 */
+    theme: {
+      type: String,
+      value: 'default',
+    },
+    /** search 紧凑搜索卡片、source 来源卡片、assets 个人内容卡片。 */
+    layout: {
+      type: String,
+      value: 'default',
+    },
+    /** 服务端 <em> 标记缺失时，用于安全的文本关键词高亮。 */
+    highlightKeyword: {
+      type: String,
+      value: '',
+    },
   },
   data: {
     isLife: false,
@@ -44,6 +69,8 @@ Component({
     collectText: '0',
     commentText: '0',
     answerText: '',
+    answerActionText: '',
+    sourceActionText: '',
     showAnswer: false,
     metaTimeText: '',
     auditLabel: '',
@@ -52,9 +79,34 @@ Component({
     collected: false,
     likeLoading: false,
     collectLoading: false,
+    isQuantaTheme: false,
+    isSearchLayout: false,
+    isSourceLayout: false,
+    isAssetsLayout: false,
+    showQuantaPresentation: false,
+    assetImageList: [] as string[],
+    extraImageCount: 0,
+    isCompactLayout: false,
+    showSearchPresentation: false,
+    showSearchAuthor: false,
+    showSearchAuthorTime: false,
+    searchAuthorName: '匿名用户',
+    searchAuthorLetter: '匿',
+    searchAuthorAvatar: '',
+    searchAuthorSubtitle: '',
+    searchAuthorTime: '',
+    showSearchTitle: false,
+    showSearchSummary: false,
+    showSummary: true,
+    showStats: true,
+    titleFragments: [] as SearchTextFragment[],
+    summaryFragments: [] as SearchTextFragment[],
   },
   observers: {
     item() {
+      this.applyItem();
+    },
+    'theme, layout, highlightKeyword'() {
       this.applyItem();
     },
   },
@@ -73,11 +125,44 @@ Component({
       const imageList = normalizeImages(item.images).slice(0, 5);
       const hasSingleImage = imageList.length === 1;
       const hasMultiImages = imageList.length > 1;
-      const summary = formatSummary(item.content || item.title, isPro ? 100 : 72);
+      const isQuantaTheme = this.data.theme === 'quanta';
+      const isSearchLayout = isQuantaTheme && this.data.layout === 'search';
+      const isSourceLayout = isQuantaTheme && this.data.layout === 'source';
+      const isAssetsLayout = isQuantaTheme && this.data.layout === 'assets';
+      const showSearchPresentation =
+        isQuantaTheme && (isSearchLayout || isSourceLayout);
+      const showQuantaPresentation = showSearchPresentation || isAssetsLayout;
+      const showSummary = !isSourceLayout || !showSearchPresentation;
+      const showStats = !isSourceLayout || !showSearchPresentation;
+      const titleFragments = showSearchPresentation
+        ? parseSearchHighlight(item.title, this.data.highlightKeyword)
+        : [];
+      const summaryFragments =
+        showSearchPresentation && showSummary
+          ? parseSearchHighlight(
+              item.content || item.title,
+              this.data.highlightKeyword,
+              isPro ? 100 : 72,
+            )
+          : [];
+      const summary = showSearchPresentation
+        ? fragmentsToText(summaryFragments)
+        : formatSummary(item.content || item.title, isPro ? 100 : 72);
+      const searchAuthorName = (item.authorName || '').trim() || '匿名用户';
+      const searchAuthorAvatar = (item.authorAvatar || '').trim();
+      const searchAuthorSubtitle = formatAuthorSubtitle(
+        item.quantaBatch,
+        item.quantaDepartment,
+      );
+      const searchAuthorTime = formatRelativeTime(item.createTime);
       const answerText =
         item.answerCount !== undefined && item.answerCount !== null
           ? `${formatCompactNumber(item.answerCount)} 回答`
           : '';
+      const answerActionText =
+        item.answerCount !== undefined && item.answerCount !== null
+          ? `查看 ${formatCompactNumber(item.answerCount)} 个回答`
+          : isAssetsLayout && isPro ? '查看回答' : '';
       const metaTimeText = formatRelativeTime(item.createTime);
       const audit = this.data.showAuditBadge
         ? resolveAuditBadge(item.auditStatus)
@@ -93,12 +178,38 @@ Component({
         collectText: formatCompactNumber(item.collectCount),
         commentText: formatCompactNumber(item.commentCount),
         answerText,
-        showAnswer: isPro && Boolean(answerText),
+        answerActionText,
+        sourceActionText: isSourceLayout
+          ? (isPro && answerActionText ? answerActionText : '查看原帖')
+          : '',
+        showAnswer: isPro && (Boolean(answerText) || isAssetsLayout),
         metaTimeText,
         auditLabel: audit.label,
         auditTone: audit.tone,
         liked: item.liked === true,
         collected: item.collected === true,
+        isQuantaTheme,
+        isSearchLayout,
+        isSourceLayout,
+        isAssetsLayout,
+        showQuantaPresentation,
+        assetImageList: isAssetsLayout ? imageList.slice(0, 2) : [],
+        extraImageCount: isAssetsLayout ? Math.max(0, imageList.length - 2) : 0,
+        isCompactLayout: showSearchPresentation,
+        showSearchPresentation,
+        showSearchAuthor: showQuantaPresentation && this.data.showAuthor === true,
+        showSearchAuthorTime: showQuantaPresentation && (isSearchLayout || isAssetsLayout),
+        searchAuthorName,
+        searchAuthorLetter: searchAuthorName.slice(0, 1),
+        searchAuthorAvatar,
+        searchAuthorSubtitle,
+        searchAuthorTime,
+        showSearchTitle: titleFragments.length > 0,
+        showSearchSummary: summaryFragments.length > 0,
+        showSummary,
+        showStats,
+        titleFragments,
+        summaryFragments,
       });
     },
     onTap() {
@@ -107,6 +218,21 @@ Component({
     },
     onAuthorRowTap(e: WechatMiniprogram.CustomEvent<{ userId?: number }>) {
       this.triggerEvent('tapauthor', { userId: e.detail?.userId });
+    },
+    onSearchAuthorTap() {
+      const item = this.properties.item as ContentCardModel;
+      const raw: unknown = item?.authorId;
+      const userId =
+        typeof raw === 'number'
+          ? raw
+          : typeof raw === 'string'
+            ? Number(raw.trim())
+            : Number(raw);
+      if (!Number.isFinite(userId) || userId <= 0 || !Number.isInteger(userId)) {
+        wx.showToast({ title: '用户信息暂不可用', icon: 'none' });
+        return;
+      }
+      this.triggerEvent('tapauthor', { userId });
     },
     async onLikeTap() {
       if (!this.data.interactiveStats || this.data.likeLoading || this.data.collectLoading) {

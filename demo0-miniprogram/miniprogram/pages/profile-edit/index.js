@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const department_1 = require("../../constants/department");
+const route_1 = require("../../constants/route");
 const user_auth_service_1 = require("../../services/user-auth.service");
 const user_service_1 = require("../../services/user.service");
 const feed_error_1 = require("../../utils/feed-error");
@@ -50,6 +51,8 @@ function authStatusTitle(st) {
 }
 Page({
     data: {
+        navBarTotal: 91,
+        navTitle: '编辑资料',
         verifyMode: false,
         pageLoading: true,
         profileErrorType: '',
@@ -84,8 +87,29 @@ Page({
         },
         keyboardInset: 0,
     },
+    onNavMetrics(e) {
+        const totalHeight = Number(e.detail?.totalHeight);
+        if (Number.isFinite(totalHeight) && totalHeight > 0) {
+            this.setData({ navBarTotal: totalHeight });
+        }
+    },
+    onBack() {
+        if (getCurrentPages().length > 1) {
+            wx.navigateBack();
+        }
+        else {
+            wx.switchTab({ url: route_1.ROUTES.MINE });
+        }
+    },
+    onEditorKeyboardHeightChange(e) {
+        this.onKeyboardHeightChange(e.detail || {});
+    },
     onKeyboardHeightChange(res) {
-        const h = Math.max(0, res.height || 0);
+        const height = Number(res.height ?? 0);
+        if (!Number.isFinite(height)) {
+            return;
+        }
+        const h = Math.max(0, height);
         if (h !== this.data.keyboardInset) {
             this.setData({ keyboardInset: h });
         }
@@ -98,7 +122,7 @@ Page({
         else {
             wx.setNavigationBarTitle({ title: '编辑资料' });
         }
-        this.setData({ verifyMode });
+        this.setData({ verifyMode, navTitle: verifyMode ? '实名认证' : '编辑资料' });
         void this.reload();
     },
     onProfileRetry() {

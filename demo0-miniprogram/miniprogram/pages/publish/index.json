@@ -1,5 +1,6 @@
 {
-  "navigationBarTitleText": "发布",
+  "navigationBarTitleText": "发布内容",
+  "navigationStyle": "custom",
   "usingComponents": {
     "media-uploader": "/components/media-uploader/index",
     "auth-intercept-modal": "/components/auth-intercept-modal/index"

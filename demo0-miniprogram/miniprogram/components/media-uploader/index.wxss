@@ -214,3 +214,144 @@
   font-size: 20rpx;
   color: var(--color-link, #5c6b62);
 }
+
+.mu.mu--profile-avatar {
+  flex-direction: column;
+  align-items: center;
+  gap: 16rpx;
+  padding: 28rpx 0 8rpx;
+}
+.mu.mu--profile-avatar .mu__cell,
+.mu.mu--profile-avatar .mu__add--avatar {
+  width: 248rpx;
+  height: 248rpx;
+  padding-bottom: 0;
+  border: 2rpx solid #edf0f4;
+  border-radius: 50%;
+}
+.mu--profile-avatar .mu__cell { overflow: visible; }
+.mu--profile-avatar .mu__add--avatar { background: #fff7f1; border: 2rpx dashed #f3d4bd; }
+.mu--profile-avatar .mu__add-text { color: #c94f00; }
+.mu--profile-avatar .mu__replace-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 64rpx;
+  height: 64rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 4rpx solid #ffffff;
+  background: #fff3eb;
+  color: #c94f00;
+  box-sizing: border-box;
+}
+.mu--profile-avatar .mu__replace {
+  width: auto;
+  margin: 0;
+  padding: 0 24rpx;
+  min-height: 64rpx;
+  line-height: 64rpx;
+  background: transparent;
+  color: #c94f00;
+  font-size: 28rpx;
+  font-weight: 500;
+  border: 0;
+}
+.mu--profile-avatar .mu__replace::after { border: 0; }
+.mu--profile-avatar .mu__replace[disabled] { color: #858c99; }
+.mu--profile-avatar .mu__replace-badge .mu__add-camera {
+  margin-top: -10rpx;
+  border-color: #c94f00;
+  opacity: 1;
+}
+.mu--profile-avatar .mu__replace-badge .mu__add-camera::before { border-color: #c94f00; }
+.mu--profile-avatar .mu__replace-badge .mu__add-camera::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10rpx;
+  height: 10rpx;
+  border: 2rpx solid #c94f00;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+}
+
+/* `publish` keeps the uploader compact and warm without changing grid/avatar. */
+.mu--publish .mu__cell,
+.mu--publish .mu__add {
+  width: 142rpx;
+  height: 142rpx;
+  padding-bottom: 0;
+  border-radius: 18rpx;
+  box-sizing: border-box;
+}
+
+.mu--publish .mu__cell {
+  background-color: #f0ede7;
+}
+
+.mu--publish .mu__add {
+  border: 2rpx solid rgba(218, 137, 83, 0.24);
+  background-color: #fff3e8;
+}
+
+.mu--publish .mu__mask {
+  border-radius: 18rpx;
+}
+
+.mu--publish .mu__del {
+  top: 8rpx;
+  right: 8rpx;
+  width: 36rpx;
+  height: 36rpx;
+}
+
+.mu--publish .mu__del-bar {
+  width: 18rpx;
+}
+
+.mu--publish .mu__add-icon {
+  top: 42%;
+}
+
+.mu--publish .mu__add-icon-line {
+  display: none;
+}
+
+.mu--publish .mu__add-camera {
+  width: 42rpx;
+  height: 30rpx;
+  margin-left: -21rpx;
+  margin-top: -15rpx;
+  border-color: #df7747;
+  border-radius: 8rpx;
+  opacity: 1;
+}
+
+.mu--publish .mu__add-camera::before {
+  border-color: #df7747;
+}
+
+.mu--publish .mu__add-camera::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10rpx;
+  height: 10rpx;
+  margin-left: -5rpx;
+  margin-top: -5rpx;
+  border: 3rpx solid #df7747;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.mu--publish .mu__add-text {
+  bottom: 18rpx;
+  font-size: 22rpx;
+  color: #c86a3e;
+}

@@ -32,6 +32,7 @@ async function mapProfileWithAuthAudit(vo) {
 }
 Page({
     data: {
+        navBarTotal: 91,
         invalidQuery: false,
         userIdNum: 0,
         profile: null,
@@ -56,6 +57,20 @@ Page({
     _loadMoreLock: false,
     _refreshSnapshot: (0, page_refresh_1.createPageRefreshSnapshot)(),
     _pageHasShown: false,
+    onNavMetrics(e) {
+        const totalHeight = Number(e.detail?.totalHeight);
+        if (Number.isFinite(totalHeight) && totalHeight > 0) {
+            this.setData({ navBarTotal: totalHeight });
+        }
+    },
+    onBack() {
+        if (getCurrentPages().length > 1) {
+            wx.navigateBack();
+        }
+        else {
+            wx.switchTab({ url: route_1.ROUTES.MINE });
+        }
+    },
     onLoad(options) {
         const uid = parseUserId(options.userId);
         if (uid === null) {

@@ -1,7 +1,16 @@
-<view class="sib">
-  <view class="sib__search card {{focused ? 'sib__search--focus' : ''}}">
+<view class="sib sib--{{theme}} {{readonly ? 'sib--readonly' : ''}}">
+  <view
+    class="sib__search card {{focused ? 'sib__search--focus' : ''}} {{readonly ? 'sib__search--readonly' : ''}}"
+    hover-class="sib__search--hover"
+    bindtap="onSearchTap"
+  >
     <view class="sib__icon" aria-hidden="true" />
+    <block wx:if="{{readonly}}">
+      <text wx:if="{{innerValue}}" class="sib__readonly-value">{{innerValue}}</text>
+      <text wx:else class="sib__readonly-value sib__readonly-value--placeholder">{{placeholder}}</text>
+    </block>
     <input
+      wx:else
       class="sib__input"
       type="text"
       value="{{innerValue}}"
@@ -15,7 +24,7 @@
       bindfocus="onFocus"
       bindblur="onBlur"
     />
-    <view wx:if="{{innerValue}}" class="sib__clear" hover-class="sib__clear--hover" bindtap="onClear">
+    <view wx:if="{{!readonly && innerValue}}" class="sib__clear" hover-class="sib__clear--hover" bindtap="onClear">
       <text class="sib__clear-x">×</text>
     </view>
   </view>
@@ -23,8 +32,8 @@
     wx:if="{{showCancel}}"
     class="sib__cancel"
     hover-class="sib__cancel--hover"
-    bindtap="onCancel"
+    bindtap="onAction"
   >
-    <text class="sib__cancel-text">取消</text>
+    <text class="sib__cancel-text">{{actionText}}</text>
   </view>
 </view>

@@ -3,6 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const upload_service_1 = require("../../services/upload.service");
 Component({
     properties: {
+        /** 编辑资料页的头像展示；其他调用方保持默认样式和交互。 */
+        theme: { type: String, value: '' },
         /** `grid` 多图网格；`avatar` 单头像圆形 */
         variant: {
             type: String,
@@ -25,8 +27,12 @@ Component({
     data: {
         slots: [],
         canAdd: true,
+        canReplace: false,
     },
     observers: {
+        'theme, variant'() {
+            this.refreshCanAdd();
+        },
         value(v) {
             this.syncFromParentUrls(v);
         },
@@ -74,7 +80,10 @@ Component({
             const max = Math.min(9, Math.max(1, Number(this.data.maxCount) || 5));
             const n = this.data.slots.length;
             const canAdd = !this.data.disabled && n < max;
-            this.setData({ canAdd });
+            const canReplace = this.data.variant === 'avatar' && this.data.theme === 'quanta'
+                && !this.data.disabled && n > 0
+                && !this.data.slots.some((slot) => slot.status === 'uploading');
+            this.setData({ canAdd, canReplace });
         },
         emitChange() {
             const urls = this.data.slots
@@ -104,7 +113,23 @@ Component({
                 },
             });
         },
-        appendAndUpload(tempPath) {
+        onReplace() {
+            if (!this.data.canReplace || this.data.disabled) {
+                return;
+            }
+            wx.chooseMedia({
+                count: 1,
+                mediaType: ['image'],
+                sourceType: ['album', 'camera'],
+                success: (res) => {
+                    const path = res.tempFiles?.[0]?.tempFilePath;
+                    if (typeof path === 'string' && path) {
+                        this.appendAndUpload(path, true);
+                    }
+                },
+            });
+        },
+        appendAndUpload(tempPath, replace = false) {
             const id = `s-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
             const slot = {
                 id,
@@ -113,7 +138,7 @@ Component({
                 status: 'uploading',
                 displaySrc: tempPath,
             };
-            const slots = [...this.data.slots, slot];
+            const slots = replace ? [slot] : [...this.data.slots, slot];
             this.setData({ slots }, () => {
                 this.refreshCanAdd();
                 this.runUpload(id, tempPath);
@@ -167,6 +192,7 @@ Component({
                 };
             });
             this.setData({ slots }, () => {
+                this.refreshCanAdd();
                 const s = this.data.slots.find((x) => x.id === id);
                 if (s) {
                     this.runUpload(id, s.tempPath);

@@ -3,6 +3,7 @@
     "pages/home/index",
     "pages/follow/index",
     "pages/notification/index",
+    "pages/notification-interaction/index",
     "pages/mine/index",
     "pages/search/index",
     "pages/search-result/index",
@@ -18,7 +19,8 @@
     "pages/my-collect/index",
     "pages/browse-history/index",
     "pages/user-profile/index",
-    "pages/login/index"
+    "pages/login/index",
+    "pages/web-login-confirm/index"
   ],
   "window": {
     "navigationBarBackgroundColor": "#FFFFFF",

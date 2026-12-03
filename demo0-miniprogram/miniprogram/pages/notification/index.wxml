@@ -1,66 +1,46 @@
-<view class="nt">
-  <feed-skeleton wx:if="{{loading && !refreshing && list.length === 0}}" variant="notification" />
-
-  <view wx:elif="{{errorType && list.length === 0}}" class="nt__state">
-    <state-block
-      type="{{errorType}}"
-      variant="network"
-      title="{{stateTitle}}"
-      description="{{errorMessage}}"
-      actionText="{{stateActionText}}"
-      bind:action="onStateAction"
-    />
-  </view>
-
-  <view wx:elif="{{!loading && !errorType && list.length === 0}}" class="nt__state">
-    <state-block
-      type="empty"
-      variant="message"
-      title="暂无通知"
-      description="有新消息时会出现在这里"
-    />
-  </view>
-
-  <view wx:else class="nt__list content-reveal">
-    <view wx:if="{{hasUnread}}" class="nt__toolbar">
-      <button
-        class="nt__mark-all {{markAllBusy ? 'nt__mark-all--disabled' : ''}}"
-        size="mini"
-        hover-class="nt__mark-all--hover"
-        hover-stay-time="100"
-        disabled="{{markAllBusy}}"
-        loading="{{markAllBusy}}"
-        bindtap="onMarkAllRead"
-      >
-        {{markAllBusy ? '处理中…' : '全部已读'}}
-      </button>
+<view class="nt-page">
+  <view class="nt__ambient" aria-hidden="true"><view class="nt__orbit" /></view>
+  <view class="nt__navbar" style="padding-top: {{statusBarHeight}}px; height: {{navBarTotal}}px;">
+    <view class="nt__brand" style="height: {{navBarHeight}}px; max-width: {{navContentWidth}}px;">
+      <image class="nt__logo" src="/images/quanta-mark-ref.png" mode="aspectFill" aria-hidden="true" />
+      <text class="nt__brand-name">消息中心</text>
     </view>
-    <view
-      wx:for="{{list}}"
-      wx:key="id"
-      class="nt__item card {{item.read ? '' : 'nt__item--unread'}}"
-      hover-class="nt__item--hover"
-      data-id="{{item.id}}"
-      data-payload="{{item.payload}}"
-      bindtap="onItemTap"
-    >
-      <view class="nt__head">
-        <view class="nt__head-left">
-          <view class="nt__icon nt__icon--{{item.iconKind}}" aria-hidden="true" />
-          <text class="nt__type">{{item.typeDesc || '通知'}}</text>
+  </view>
+  <view class="nt" style="padding-top: {{navBarTotal}}px;">
+    <view class="nt__categories" aria-label="互动消息分类">
+      <view wx:for="{{categories}}" wx:key="key" class="nt__category" data-category="{{item.key}}" bindtap="onCategoryTap" hover-class="nt__pressed" role="button" aria-label="{{item.label + (item.badge ? '，' + item.badge + '条未读' : '')}}">
+        <view class="nt__category-icon nt__category-icon--{{item.key}}">
+          <image class="nt__category-glyph" src="/pages/notification/assets/{{item.key}}.svg" mode="aspectFit" aria-hidden="true" />
+          <text wx:if="{{item.badge}}" class="nt__badge">{{item.badge}}</text>
         </view>
-        <text wx:if="{{!item.read}}" class="nt__dot">未读</text>
+        <text class="nt__category-label">{{item.label}}</text>
       </view>
-      <view class="nt__content">{{item.content}}</view>
-      <view wx:if="{{item.createTime}}" class="nt__time">{{item.createTime}}</view>
     </view>
-    <page-list-footer
-      visible="{{list.length > 0}}"
-      loading-more="{{loadingMore}}"
-      load-error="{{loadMoreError}}"
-      finished="{{finished}}"
-      bind:retry="onFooterRetry"
-    />
+    <view class="nt__section"><text class="nt__section-title">审核通知</text><text class="nt__section-hint">浏览后自动已读</text></view>
+    <view wx:if="{{loading && !refreshing && list.length === 0}}" class="nt__list" aria-label="审核通知加载中">
+      <view wx:for="{{[1,2,3]}}" wx:key="*this" class="nt__placeholder"><view class="nt__placeholder-icon" /><view class="nt__placeholder-lines"><view /><view /></view></view>
+    </view>
+    <view wx:elif="{{errorType && list.length === 0}}" class="nt__state">
+      <state-block type="{{errorType}}" variant="network" title="{{stateTitle}}" description="{{errorMessage}}" actionText="{{stateActionText}}" bind:action="onStateAction" />
+    </view>
+    <view wx:elif="{{!loading && !errorType && list.length === 0}}" class="nt__empty">
+      <image class="nt__empty-art" src="/pages/notification/assets/envelope.svg" mode="aspectFit" aria-hidden="true" />
+      <text class="nt__empty-title">暂无审核通知</text>
+      <view class="nt__empty-desc"><view>内容审核、身份认证与举报处理结果</view><view>会在这里提醒你</view></view>
+    </view>
+    <view wx:else class="nt__list">
+      <view wx:for="{{list}}" wx:key="id" class="nt__observed" data-id="{{item.id}}">
+        <view class="nt__item" hover-class="nt__pressed" data-id="{{item.id}}" data-payload="{{item.payload}}" bindtap="onItemTap" role="button" aria-label="{{item.typeDesc + '，' + item.content}}">
+          <view class="nt__audit-icon nt__audit-icon--{{item.auditIcon}}"><image src="/pages/notification/assets/{{item.auditIcon}}.svg" mode="aspectFit" aria-hidden="true" /></view>
+          <view class="nt__body">
+            <view class="nt__head"><text class="nt__type">{{item.typeDesc || '审核结果'}}</text><text class="nt__time">{{item.timeText}}</text></view>
+            <text class="nt__content">{{item.content}}</text>
+            <text wx:if="{{!item.read}}" class="nt__unread"><text class="nt__unread-dot" />未读</text>
+          </view>
+        </view>
+      </view>
+      <page-list-footer visible="{{list.length > 0}}" loading-more="{{loadingMore}}" load-error="{{loadMoreError}}" finished="{{finished}}" bind:retry="onFooterRetry" />
+    </view>
     <view class="nt__safe-bottom" />
   </view>
   <auth-intercept-modal />

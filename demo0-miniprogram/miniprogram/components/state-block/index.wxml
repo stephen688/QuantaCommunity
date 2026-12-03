@@ -1,6 +1,12 @@
-<view class="state state--{{type}}">
+<view class="state state--{{type}} {{type !== 'empty' && type !== 'finished' ? 'state--error' : ''}}">
   <view class="state__icon-wrap" aria-hidden="true">
-    <view class="state__gfx state__gfx--{{graphic}}">
+    <image
+      wx:if="{{type !== 'empty' && type !== 'finished'}}"
+      class="state__error-art"
+      src="/components/state-block/assets/network-quanta.svg"
+      mode="aspectFit"
+    />
+    <view wx:else class="state__gfx state__gfx--{{graphic}}">
       <view wx:if="{{graphic === 'follow'}}" class="state__gfx-plus" />
     </view>
   </view>

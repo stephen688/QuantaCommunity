@@ -1,8 +1,11 @@
 {
   "navigationBarTitleText": "用户主页",
+  "navigationStyle": "custom",
+  "backgroundColor": "#F6F7F9",
   "enablePullDownRefresh": true,
   "backgroundTextStyle": "dark",
   "usingComponents": {
+    "quanta-navbar": "/components/quanta-navbar/index",
     "feed-skeleton": "/components/feed-skeleton/index",
     "state-block": "/components/state-block/index",
     "content-card": "/components/content-card/index",

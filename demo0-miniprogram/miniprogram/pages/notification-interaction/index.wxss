@@ -1,0 +1,65 @@
+page { background: #fff; color: #24242b; }
+.ni-page { min-height: 100vh; background: #fff; }
+.ni__navbar { position: fixed; left: 0; right: 0; top: 0; z-index: 30; box-sizing: border-box; background: linear-gradient(180deg, #fff3e9 0%, #fffaf6 76%, #fff 100%); }
+.ni__nav-inner { position: relative; display: flex; justify-content: center; align-items: center; }
+.ni__title { overflow: hidden; white-space: nowrap; font-weight: 600; line-height: 1.4; }
+.ni__back { position: absolute; left: 8px; top: 0; width: 44px; height: 100%; display: flex; align-items: center; justify-content: center; }
+.ni__back-chevron { width: 14px; height: 14px; border-left: 2px solid #24242b; border-bottom: 2px solid #24242b; transform: rotate(45deg); }
+.ni { padding: 0 32rpx; box-sizing: border-box; }
+.ni__toolbar { min-height: 76rpx; display: flex; align-items: center; justify-content: flex-end; gap: 12rpx; border-bottom: 1rpx solid #eeeef0; }
+.ni__toolbar--tabs { justify-content: space-between; min-height: 94rpx; }
+.ni__tabs { display: flex; gap: 42rpx; align-self: stretch; }
+.ni__tab { position: relative; display: flex; align-items: center; font-size: 30rpx; color: #707078; white-space: nowrap; }
+.ni__tab--active { font-weight: 600; color: #202026; }
+.ni__tab--active::after { content: ''; position: absolute; bottom: 14rpx; height: 6rpx; border-radius: 6rpx; background: #ef792b; left: 0; right: 0; }
+.ni__read-all { padding: 18rpx 0 18rpx 10rpx; font-size: 24rpx; line-height: 1.4; color: #787881; white-space: nowrap; }
+.ni__read-all--disabled { color: #a1a1aa; }
+.ni__row { position: relative; display: flex; align-items: flex-start; gap: 24rpx; padding: 28rpx 0; min-height: 176rpx; box-sizing: border-box; border-bottom: 1rpx solid #eeeef0; }
+.ni__row--comment { min-height: 0; padding-top: 32rpx; padding-bottom: 36rpx; }
+.ni__avatar-hit { flex: 0 0 84rpx; padding-top: 2rpx; }
+.ni__avatar { display: block; width: 84rpx; height: 84rpx; border-radius: 50%; background: #f3f3f5; }
+.ni__avatar--fallback { display: flex; justify-content: center; align-items: center; background: #f8eee4; color: #9d7152; font-size: 30rpx; font-weight: 500; }
+.ni__body { flex: 1; min-width: 0; padding-top: 5rpx; }
+.ni__head--cover { min-height: 84rpx; padding-right: 108rpx; }
+.ni__head--follow { padding-right: 182rpx; }
+.ni__name-line { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
+.ni__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30rpx; line-height: 1.4; font-weight: 600; }
+.ni__unread-dot { flex-shrink: 0; width: 12rpx; height: 12rpx; background: #ee792d; border-radius: 50%; }
+.ni__author-tag { flex-shrink: 0; font-size: 20rpx; line-height: 1.4; color: #aa7449; background: #fff1e5; padding: 3rpx 12rpx; border-radius: 22rpx; }
+.ni__meta { margin-top: 9rpx; color: #8b8b93; font-size: 24rpx; line-height: 1.5; }
+.ni__meta-time { white-space: nowrap; }
+.ni__cover { position: absolute; right: 0; top: 30rpx; width: 84rpx; height: 84rpx; overflow: hidden; border-radius: 12rpx; background: #f4f4f6; }
+.ni__cover image { width: 100%; height: 100%; display: block; }
+.ni__cover-placeholder { padding: 20rpx 14rpx; }
+.ni__cover-placeholder view { height: 5rpx; margin-bottom: 8rpx; background: #dedee3; border-radius: 4rpx; }
+.ni__cover-placeholder view:last-child { width: 65%; }
+.ni__follow { position: absolute; right: 0; top: 48rpx; min-width: 156rpx; height: 72rpx; box-sizing: border-box; border: 1rpx solid #ef792b; border-radius: 999rpx; display: flex; justify-content: center; align-items: center; padding: 0 18rpx; font-size: 28rpx; color: #d9661d; background: #fffaf6; }
+.ni__follow--done { color: #8c8c94; border-color: #f4f4f6; background: #f4f4f6; }
+.ni__comment-copy { margin-top: 16rpx; }
+.ni__comment-text { display: block; font-size: 28rpx; line-height: 1.65; color: #303037; word-break: break-all; white-space: pre-wrap; }
+.ni__quote { position: relative; margin-top: 16rpx; padding-left: 16rpx; font-size: 26rpx; line-height: 1.5; color: #909098; }
+.ni__quote::before { position: absolute; content: ''; left: 0; top: 4rpx; bottom: 4rpx; width: 5rpx; border-radius: 4rpx; background: #dedee3; }
+.ni__quote text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ni__actions { display: flex; align-items: center; gap: 24rpx; margin-top: 24rpx; }
+.ni__action { display: flex; justify-content: center; align-items: center; gap: 10rpx; min-width: 132rpx; min-height: 64rpx; padding: 0 20rpx; box-sizing: border-box; border-radius: 999rpx; font-size: 26rpx; color: #51515a; background: #f5f5f7; }
+.ni__action image { width: 30rpx; height: 30rpx; }
+.ni__action--liked { color: #cd6427; background: #fff2e8; }
+.ni__unavailable { display: block; font-size: 26rpx; color: #9a9aa2; line-height: 1.6; }
+.ni__pressed { opacity: .72; }
+.ni__end { display: flex; align-items: center; justify-content: center; gap: 20rpx; padding: 32rpx 0 22rpx; color: #a1a1aa; font-size: 24rpx; }
+.ni__end view { width: 60rpx; height: 1rpx; background: #eaeaf0; }
+.ni__safe-bottom { height: calc(24rpx + env(safe-area-inset-bottom)); }
+.ni__empty { min-height: 580rpx; display: flex; justify-content: center; align-items: center; flex-direction: column; padding: 32rpx; box-sizing: border-box; }
+.ni__empty-icon { width: 156rpx; height: 156rpx; }
+.ni__empty-title { margin-top: 24rpx; font-size: 30rpx; font-weight: 500; }
+.ni__empty-desc { margin-top: 16rpx; font-size: 25rpx; color: #91919a; text-align: center; line-height: 1.6; }
+.ni__older { margin-top: 30rpx; padding: 18rpx; color: #c76a2a; font-size: 26rpx; }
+.ni__state { padding-top: 80rpx; }
+.ni__skeleton-row { display: flex; align-items: center; gap: 24rpx; min-height: 176rpx; border-bottom: 1rpx solid #eeeef0; }
+.ni__skeleton-avatar { width: 84rpx; height: 84rpx; border-radius: 50%; background: #f2f2f5; }
+.ni__skeleton-copy { flex: 1; }
+.ni__skeleton-copy view, .ni__comment-placeholder { height: 24rpx; background: #f2f2f5; border-radius: 8rpx; }
+.ni__skeleton-copy view:first-child { width: 45%; margin-bottom: 16rpx; }
+.ni__skeleton-copy view:last-child { width: 78%; }
+.ni__skeleton-cover { width: 84rpx; height: 84rpx; border-radius: 12rpx; background: #f2f2f5; }
+@media (max-width: 360px) { .ni { padding-left: 28rpx; padding-right: 28rpx; } .ni__tabs { gap: 32rpx; } .ni__toolbar--tabs .ni__read-all { font-size: 22rpx; } .ni__meta { font-size: 23rpx; } }

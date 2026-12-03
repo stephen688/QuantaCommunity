@@ -121,6 +121,10 @@ Page({
     loadMoreError: false,
     recommendationState: 'READY' as RecommendationState,
     canRevisit: false,
+    statusBarHeight: 24,
+    navBarHeight: 44,
+    navBarTotal: 68,
+    navContentWidth: 250,
   },
 
   _loadMoreLock: false,
@@ -140,7 +144,24 @@ Page({
     | undefined,
 
   onLoad() {
+    this.initHomeNavigation();
     void this.loadFirstPage();
+  },
+
+  /** 首页设备安全区；留出微信原生胶囊的位置。 */
+  initHomeNavigation() {
+    try {
+      const windowInfo = wx.getWindowInfo();
+      const statusBarHeight = windowInfo.statusBarHeight || 24;
+      const capsule = wx.getMenuButtonBoundingClientRect();
+      const navBarHeight = capsule.height > 0
+        ? Math.max(44, capsule.height + Math.max(0, capsule.top - statusBarHeight) * 2) : 44;
+      this.setData({ statusBarHeight, navBarHeight,
+        navBarTotal: statusBarHeight + navBarHeight,
+        navContentWidth: Math.max(160, (capsule.left || windowInfo.windowWidth - 96) - 28) });
+    } catch {
+      // 旧基础库保留默认布局，不阻止真实数据加载。
+    }
   },
 
   onShow() {
@@ -280,6 +301,12 @@ Page({
     this.setData({
       list: patchContentCardInList(this.data.list, next),
     });
+  },
+
+  onCardContentDeleted(e: WechatMiniprogram.CustomEvent<{ contentId: number }>) {
+    const contentId = e.detail?.contentId;
+    if (!contentId) return;
+    this.setData({ list: this.data.list.filter(item => item.contentId !== contentId) });
   },
 
   onStateAction() {
@@ -494,7 +521,7 @@ Page({
     wx.createSelectorQuery()
       .select('.home__header')
       .boundingClientRect()
-      .exec((result) => {
+      .exec(() => {
         if (
           !this._observationEnabled ||
           generation !== this._recommendGeneration ||
@@ -502,8 +529,8 @@ Page({
         ) {
           return;
         }
-        const header = result?.[0] as { height?: number } | undefined;
-        const topMargin = -Math.ceil(Number(header?.height) || 0);
+        // 搜索和分类随页面滚走，只排除固定品牌导航及原生状态栏。
+        const topMargin = -Math.ceil(this.data.navBarTotal || 0);
         try {
           const observer = wx.createIntersectionObserver(this, {
             observeAll: true,

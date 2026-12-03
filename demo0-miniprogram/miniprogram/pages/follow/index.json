@@ -1,12 +1,13 @@
 {
   "navigationBarTitleText": "关注",
+  "navigationStyle": "custom",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F6F7F9",
   "enablePullDownRefresh": true,
   "backgroundTextStyle": "dark",
   "usingComponents": {
-    "content-type-tabs": "/components/content-type-tabs/index",
-    "feed-skeleton": "/components/feed-skeleton/index",
     "feed-switch-bar": "/components/feed-switch-bar/index",
-    "content-card": "/components/content-card/index",
+    "quanta-feed-card": "/pages/home/components/feed-card/index",
     "state-block": "/components/state-block/index",
     "page-list-footer": "/components/page-list-footer/index",
     "auth-intercept-modal": "/components/auth-intercept-modal/index"

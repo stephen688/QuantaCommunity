@@ -13,6 +13,10 @@ Component({
     showComposerTrigger: { type: Boolean, value: true },
     /** 回答详情等场景可隐藏收藏 */
     showCollect: { type: Boolean, value: true },
+    /** 生活详情：评论图标跳至列表，输入入口仍用于写评论 */
+    navigateComments: { type: Boolean, value: false },
+    /** 专业问答的紧凑底栏；只改变展示，不改变评论入口行为。 */
+    readingLayout: { type: Boolean, value: false },
   },
   data: {
     likeCountText: '0',
@@ -56,7 +60,7 @@ Component({
       this.triggerEvent('collect');
     },
     onCommentTap() {
-      this.triggerEvent('composeropen');
+      this.triggerEvent(this.data.navigateComments ? 'commenttap' : 'composeropen');
     },
   },
 });

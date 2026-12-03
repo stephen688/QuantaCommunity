@@ -39,6 +39,7 @@ function auditParamFromTab(tab: AuditTabKey): MyContentAuditParam {
 
 Page({
   data: {
+    navBarTotal: 91,
     auditTab: 'all' as AuditTabKey,
     list: [] as ContentCardModel[],
     switching: false,
@@ -65,6 +66,21 @@ Page({
       this.setData({ auditTab: 'pending' });
     }
     void this.loadFirstPage();
+  },
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const totalHeight = Number(e.detail?.totalHeight);
+    if (Number.isFinite(totalHeight) && totalHeight > 0) {
+      this.setData({ navBarTotal: totalHeight });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.MINE });
+    }
   },
 
   onShow() {

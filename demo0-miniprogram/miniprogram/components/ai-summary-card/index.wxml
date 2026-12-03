@@ -1,6 +1,15 @@
-<view class="asc card" bindtap="onTapCard">
+<view class="asc asc--{{theme}} card" bindtap="onTapCard">
   <view class="asc__head">
-    <text class="asc__badge">AI 总结</text>
+    <view class="asc__badge-wrap">
+      <image
+        wx:if="{{theme == 'quanta'}}"
+        class="asc__icon"
+        src="/images/quanta-search/ai-spark.svg"
+        mode="aspectFit"
+        aria-hidden="true"
+      />
+      <text class="asc__badge">AI 总结</text>
+    </view>
     <text wx:if="{{!loading && sourceCount > 0}}" class="asc__meta">参考 {{sourceCount}} 条内容</text>
   </view>
 
@@ -11,9 +20,11 @@
   </view>
 
   <block wx:elif="{{summary}}">
-    <text class="asc__summary">{{summary}}</text>
+    <text wx:if="{{theme == 'quanta'}}" class="asc__summary asc__summary--quanta" user-select>{{previewText}}</text>
+    <text wx:else class="asc__summary">{{summary}}</text>
     <view wx:if="{{showFooterHint}}" class="asc__foot">
       <text class="asc__link">查看完整总结</text>
+      <view wx:if="{{theme == 'quanta'}}" class="asc__chevron" aria-hidden="true" />
     </view>
   </block>
 

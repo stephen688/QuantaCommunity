@@ -15,6 +15,7 @@ export const ROUTES = {
   ANSWER_DETAIL: '/pages/answer-detail/index',
   PROFILE_EDIT: '/pages/profile-edit/index',
   NOTIFICATION: '/pages/notification/index',
+  NOTIFICATION_INTERACTION: '/pages/notification-interaction/index',
   MY_CONTENT: '/pages/my-content/index',
   MY_LIKED: '/pages/my-liked/index',
   MY_COLLECT: '/pages/my-collect/index',

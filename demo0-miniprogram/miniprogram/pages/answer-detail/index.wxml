@@ -1,4 +1,8 @@
-<view class="answer-page">
+<view class="answer-page qa-page">
+  <view class="qa-navbar">
+    <quanta-navbar title="回答详情" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
   <view wx:if="{{invalidParams}}" class="answer-page__pad">
     <state-block
       type="invalidData"
@@ -26,6 +30,7 @@
   <view wx:elif="{{questionDetail}}" class="answer-page__body">
     <view class="answer-page__question card">
       <author-row
+        compact
         nickname="{{questionDetail.authorName}}"
         avatarUrl="{{questionDetail.authorAvatar}}"
         time="{{questionDetail.createTime}}"
@@ -36,12 +41,9 @@
         bind:tapauthor="onQuestionAuthorTap"
       />
       <text wx:if="{{questionDetail.title}}" class="answer-page__q-title">{{questionDetail.title}}</text>
-      <text wx:if="{{questionDetail.content}}" class="answer-page__q-content" user-select>
-        {{questionDetail.content}}
-      </text>
+      <text wx:if="{{questionDetail.content}}" class="answer-page__q-content" user-select>{{questionDetail.content}}</text>
     </view>
 
-    <view class="answer-page__section">回答</view>
     <view wx:if="{{pinnedAnswer}}" class="answer-page__answers">
       <view class="answer-page__answer card">
         <view class="answer-page__badge">当前回答</view>
@@ -50,6 +52,7 @@
             nickname="{{pinnedAnswer.authorName}}"
             avatarUrl="{{pinnedAnswer.authorAvatar}}"
             time="{{pinnedAnswer.createTime}}"
+            quantaBatch="{{pinnedAnswer.quantaBatch || ''}}"
             userId="{{pinnedAnswer.authorId}}"
             clickable="{{true}}"
             bind:tapauthor="onAnswerAuthorTap"
@@ -58,6 +61,7 @@
         </view>
         <text class="answer-page__answer-content" user-select>{{pinnedAnswer.content}}</text>
         <button
+          size="mini"
           wx:if="{{isQuestionAuthor && !pinnedAnswer.isAccepted}}"
           class="detail-page__accept-btn {{acceptingAnswerId === pinnedAnswer.answerId ? 'detail-page__accept-btn--busy' : ''}}"
           hover-class="detail-page__accept-btn--hover"
@@ -71,10 +75,15 @@
     </view>
 
     <view class="answer-page__discuss card">
-      <view class="answer-page__section answer-page__section--in-card">评论</view>
+      <view class="answer-page__section answer-page__section--in-card">评论 · {{answerCommentCount}} 条</view>
       <comment-list
+        id="answer-comments"
+        reading-layout
+        focus-top-offset="{{navBarTotal + 12}}"
+        focus-comment-id="{{focusedCommentId}}"
         items="{{comments}}"
         loading="{{commentLoading}}"
+        initial-load-error="{{commentInitialError}}"
         loading-more="{{commentLoadingMore}}"
         load-more-error="{{commentLoadMoreError}}"
         finished="{{commentFinished}}"
@@ -94,18 +103,22 @@
     <view class="answer-page__fab-spacer" />
 
     <view
-      class="answer-page__fab"
-      hover-class="answer-page__fab--hover"
+        class="qa-write-answer"
+      hover-class="qa-write-answer--hover"
       catchtap="onPublishAnswerFabTap"
       aria-role="button"
       aria-label="发布回答"
     >
-      <text class="answer-page__fab-text">答</text>
+      <text class="qa-write-answer__plus">＋</text>
+      <text class="qa-write-answer__text">写回答</text>
     </view>
 
     <detail-action-bar
+      id="qa-actions"
       wx:if="{{pinnedAnswer}}"
       fixed
+      reading-layout
+      composer-placeholder="写评论…"
       show-collect="{{false}}"
       liked="{{pinnedAnswer.liked}}"
       like-count="{{pinnedAnswer.likeCount}}"
@@ -118,6 +131,10 @@
     <view wx:if="{{composerVisible}}" class="comment-sheet">
       <view class="comment-sheet__mask" bindtap="closeComposer" />
       <view class="comment-sheet__panel" catchtap="onComposerSheetPanelTap">
+        <view class="comment-sheet__header">
+          <text class="comment-sheet__title">{{replyTargetNick ? '回复评论' : '写评论'}}</text>
+          <view class="comment-sheet__close" bindtap="closeComposer" aria-role="button" aria-label="关闭评论输入">×</view>
+        </view>
         <view wx:if="{{replyTargetNick}}" class="comment-sheet__reply-bar">
           <text class="comment-sheet__reply-text">
             回复 <text class="comment-sheet__reply-nick">@{{replyTargetNick}}</text>
@@ -128,6 +145,7 @@
           <text class="comment-sheet__reply-text">{{pendingSubmissionMessage}}</text>
         </view>
         <comment-composer
+          reading-layout
           value="{{composerValue}}"
           submitting="{{composerSubmitting}}"
           placeholder="{{replyPlaceholder}}"

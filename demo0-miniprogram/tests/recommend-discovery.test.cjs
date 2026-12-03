@@ -55,6 +55,40 @@ function loadHomePage() {
   return { build, definition, instance };
 }
 
+test('scrolling header does not exclude visible posts from the exposure viewport', () => {
+  let viewport;
+  installWx({
+    createSelectorQuery() {
+      return {
+        select() { return this; },
+        boundingClientRect() { return this; },
+        exec(callback) { callback([{ height: 120, bottom: -20 }]); },
+      };
+    },
+    createIntersectionObserver() {
+      return {
+        relativeToViewport(bounds) { viewport = bounds; return this; },
+        observe() {},
+        disconnect() {},
+      };
+    },
+  });
+  const { build, definition, instance } = loadHomePage();
+  try {
+    instance.data.statusBarHeight = 47;
+    instance.data.navBarTotal = 91;
+    instance.data.list = [{ contentId: 101 }];
+    instance._observationEnabled = true;
+    instance._recommendSessionId = 'session-1';
+    instance._recommendVisitor = { guestId: 'guest-1', actorKey: 'g:guest-1' };
+    definition.startExposureObserver.call(instance);
+    assert.deepEqual(viewport, { top: -91 }, 'only the fixed brand navigation covers the viewport after search and categories scroll away');
+  } finally {
+    definition.onUnload.call(instance);
+    build.cleanup();
+  }
+});
+
 test('guest id is persisted and reused across recommendation requests', async () => {
   installWx();
   const build = compileProduction('miniprogram/utils/recommend-visitor.ts');

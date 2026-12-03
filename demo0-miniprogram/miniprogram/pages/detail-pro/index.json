@@ -7,6 +7,9 @@
     "state-block": "/components/state-block/index",
     "author-row": "/components/author-row/index",
     "feed-skeleton": "/components/feed-skeleton/index",
-    "auth-intercept-modal": "/components/auth-intercept-modal/index"
-  }
+    "auth-intercept-modal": "/components/auth-intercept-modal/index",
+    "quanta-navbar": "/components/quanta-navbar/index"
+  },
+  "navigationStyle": "custom",
+  "backgroundColor": "#f6f7f9"
 }

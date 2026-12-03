@@ -45,6 +45,7 @@ async function mapProfileWithAuthAudit(vo: UserProfileVO) {
 
 Page({
   data: {
+    navBarTotal: 91,
     invalidQuery: false,
     userIdNum: 0,
     profile: null as UserProfileModel | null,
@@ -70,6 +71,21 @@ Page({
   _loadMoreLock: false,
   _refreshSnapshot: createPageRefreshSnapshot() as PageRefreshSnapshot,
   _pageHasShown: false,
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const totalHeight = Number(e.detail?.totalHeight);
+    if (Number.isFinite(totalHeight) && totalHeight > 0) {
+      this.setData({ navBarTotal: totalHeight });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.MINE });
+    }
+  },
 
   onLoad(options: Record<string, string | undefined>) {
     const uid = parseUserId(options.userId);

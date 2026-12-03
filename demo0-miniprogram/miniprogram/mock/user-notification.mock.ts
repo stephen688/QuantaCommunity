@@ -46,7 +46,7 @@ export const MOCK_NOTIFICATION_LIST: NotificationVO[] = [
   },
   {
     id: 504,
-    type: 'AUDIT_RESULT',
+    type: 'CONTENT_AUDIT_RESULT',
     typeDesc: '审核结果',
     content: '你发布的内容已通过审核',
     isRead: 1,
@@ -55,7 +55,7 @@ export const MOCK_NOTIFICATION_LIST: NotificationVO[] = [
   },
   {
     id: 505,
-    type: 'FOLLOW',
+    type: 'USER_FOLLOW',
     typeDesc: '新增关注',
     content: '生活用户2 关注了你',
     isRead: 0,

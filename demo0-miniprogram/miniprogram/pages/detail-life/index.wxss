@@ -1,66 +1,122 @@
 @import '../../styles/detail-page-shared.wxss';
 
+/* 与已调整的首页、关注、消息、发布页使用相同的局部 Quanta 主题。 */
+page { background: #f6f7f9; }
 .detail-page {
+  --color-brand: #c94f00;
+  --color-brand-light: #fff1e6;
+  --color-cta: #ff6700;
+  --color-bg: #f6f7f9;
+  --color-link: #c94f00;
+  --color-text-primary: #20243a;
+  --color-text-secondary: #747b8a;
+  --color-border: rgba(91, 103, 124, .045);
+  --color-divider: #edf0f5;
   min-height: 100vh;
   box-sizing: border-box;
-  background-color: var(--color-bg);
+  background: linear-gradient(180deg, #fffaf7 0, #f6f7f9 440rpx);
+  color: #20243a;
 }
-
 .detail-page__pad,
 .detail-page__state,
-.detail-page__skel {
-  padding: 24rpx;
-  box-sizing: border-box;
-}
-
+.detail-page__skel { padding: 24rpx; box-sizing: border-box; }
 .detail-page__body {
-  padding: 24rpx 24rpx 0;
+  padding: 16rpx 20rpx 0;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 20rpx;
 }
-
 .detail-page__card {
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: 28rpx;
+  padding: 32rpx 28rpx;
+  border-radius: 24rpx;
+  box-shadow: 0 6rpx 28rpx rgba(44, 53, 72, .025);
 }
-
-.detail-page__toolbar {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.detail-page__toolbar-fill {
-  flex: 1;
-  min-width: 0;
-}
-
+.detail-page__author-line { display: flex; align-items: flex-start; gap: 12rpx; }
+.detail-page__author-line author-row { flex: 1; min-width: 0; }
 .detail-page__more {
   flex-shrink: 0;
-  font-size: 26rpx;
-  color: var(--color-text-tertiary);
-  padding: 12rpx 16rpx;
-  margin-right: -8rpx;
-}
-
-.detail-page__imgs {
+  width: 64rpx;
+  min-height: 72rpx;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8rpx;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-right: -12rpx;
 }
-
-.detail-page__img {
-  width: 220rpx;
-  height: 220rpx;
-  border-radius: 12rpx;
+.detail-page__title {
+  display: block;
+  font-size: 38rpx;
+  line-height: 1.5;
+  font-weight: 600;
+  margin: 4rpx 0 0;
+  word-break: break-word;
 }
-
+.detail-page__content { display: block; font-size: 32rpx; line-height: 1.85; margin: 0; }
+.detail-page__imgs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10rpx; }
+.detail-page__imgs--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.detail-page__imgs--single { grid-template-columns: minmax(0, 1fr); }
+.detail-page__img { display: block; width: 100%; height: 208rpx; border-radius: 14rpx; }
+.detail-page__imgs--two .detail-page__img { height: 292rpx; }
+.detail-page__imgs--single .detail-page__img { height: 420rpx; }
+.detail-page__comments {
+  background: var(--color-card-bg);
+  border: 1rpx solid var(--color-border);
+  border-radius: 24rpx;
+  overflow: hidden;
+}
 .detail-page__section {
-  padding: 8rpx 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin: 0;
+  padding: 20rpx 28rpx 8rpx;
+  font-size: 32rpx;
 }
-
+.detail-page__section-label { display: flex; align-items: baseline; gap: 12rpx; }
+.detail-page__comment-count { font-size: 26rpx; font-weight: 400; color: var(--color-text-secondary); }
+.detail-page__write-comment {
+  min-height: 80rpx;
+  display: flex;
+  align-items: center;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: var(--color-brand);
+}
+.comment-sheet--reading .comment-sheet__panel { max-height: 80vh; border-radius: 32rpx 32rpx 0 0; }
+.comment-sheet__header { display: flex; align-items: center; justify-content: space-between; gap: 20rpx; padding: 20rpx 28rpx 0; }
+.comment-sheet__title { font-size: 32rpx; font-weight: 600; color: var(--color-text-primary); }
+.comment-sheet__close {
+  width: 88rpx;
+  height: 88rpx;
+  margin-right: -16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.comment-sheet__close-icon { position: relative; width: 28rpx; height: 28rpx; }
+.comment-sheet__close-icon::before,
+.comment-sheet__close-icon::after {
+  content: '';
+  position: absolute;
+  top: 13rpx;
+  left: 0;
+  width: 28rpx;
+  height: 3rpx;
+  border-radius: 2rpx;
+  background: var(--color-text-secondary);
+  transform: rotate(45deg);
+}
+.comment-sheet__close-icon::after { transform: rotate(-45deg); }
+.comment-sheet--reading .comment-sheet__reply-bar { padding: 0 28rpx 8rpx; }
+.comment-sheet--reading .comment-sheet__reply-cancel { padding: 16rpx 0 16rpx 16rpx; }
+@media (prefers-reduced-motion: reduce) {
+  .comment-sheet--reading .comment-sheet__mask,
+  .comment-sheet--reading .comment-sheet__panel { animation: none; }
+}

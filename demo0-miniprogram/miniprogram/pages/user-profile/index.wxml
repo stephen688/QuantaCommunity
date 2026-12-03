@@ -1,4 +1,9 @@
-<view class="up">
+<view class="assets-page up-page">
+  <view class="assets__navbar">
+    <quanta-navbar title="用户主页" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
+  <view class="up assets__body">
   <view wx:if="{{invalidQuery}}" class="up__state">
     <state-block
       type="invalidData"
@@ -25,7 +30,7 @@
     <feed-skeleton wx:if="{{loading && !refreshing && !profile}}" variant="detail" count="{{1}}" />
 
     <block wx:elif="{{profile}}">
-      <view class="up__hero card">
+      <view class="up__hero">
         <view class="up__hero-top">
           <image
             class="up__avatar"
@@ -67,22 +72,24 @@
         <view class="up__actions">
           <button
             wx:if="{{profile.isSelf}}"
+            size="mini"
             class="up__btn up__btn--ghost"
             hover-class="up__btn--hover"
             bindtap="onEditProfile"
           >编辑资料</button>
           <button
             wx:else
+            size="mini"
             class="up__btn {{profile.isFollowed ? 'up__btn--secondary' : 'up__btn--primary'}} {{followLoading ? 'up__btn--busy' : ''}}"
             hover-class="up__btn--hover"
             disabled="{{followLoading}}"
             bindtap="onFollowTap"
-          >{{profile.isFollowed ? '已关注' : '关注'}}</button>
+          >{{profile.isFollowed ? '已关注' : '＋ 关注'}}</button>
         </view>
       </view>
 
       <view class="up__list-block">
-        <view class="up__section-title">TA 的发布</view>
+        <view class="up__section-title">{{profile.isSelf ? '我的发布' : 'TA 的发布'}}</view>
 
         <view wx:if="{{listLoadError}}" class="up__list-state">
           <state-block
@@ -105,12 +112,15 @@
 
         <view wx:else class="up__cards">
           <content-card
+            class="up__content-card"
             wx:for="{{list}}"
             wx:key="contentId"
             item="{{item}}"
             data-content-id="{{item.contentId}}"
             data-content-type="{{item.contentType}}"
             showAuthor="{{true}}"
+            theme="quanta"
+            layout="assets"
             bind:cardtap="onCardTap"
             bind:interactionchange="onCardInteractionChange"
           />
@@ -127,4 +137,5 @@
       <view class="up__safe-bottom" />
     </block>
   </block>
+  </view>
 </view>

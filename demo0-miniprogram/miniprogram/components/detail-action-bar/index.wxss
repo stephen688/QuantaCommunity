@@ -109,3 +109,24 @@
 .dab__action--collected .dab__count {
   color: var(--color-favorite-active, #f59e0b);
 }
+
+.dab--reading { --color-border: #e9edf2; --color-text-tertiary: #7b8190; --color-stat: #777e8d; }
+.dab--reading .dab__inner { border: 0; border-radius: 0; background: transparent; padding: 16rpx 0; }
+.dab--reading .dab__composer-trigger { background: #f1f2f5; min-height: 80rpx; }
+.dab--reading .dab__action { min-width: 80rpx; }
+.dab--reading .dab__actions { gap: 8rpx; }
+.dab--reading .dab__composer-trigger--hover,
+.dab--reading .dab__action--hover { transform: none; }
+
+/* 专业问答显式启用：并排图标和计数，为评论入口保留宽度。 */
+.dab--qa { --color-border: #edf0f5; --color-stat: #747b8a; --color-text-tertiary: #9097a5; }
+.dab--qa.dab--fixed { padding: 0 28rpx calc(16rpx + env(safe-area-inset-bottom)); background: #fff; }
+.dab--qa .dab__inner { padding: 16rpx 0; gap: 16rpx; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.dab--qa .dab__composer-trigger { min-height: 80rpx; padding: 16rpx 20rpx; background: #f1f2f5; }
+.dab--qa .dab__composer-placeholder { font-size: 25rpx; }
+.dab--qa .dab__actions { gap: 10rpx; }
+.dab--qa .dab__action { flex-direction: row; gap: 6rpx; min-width: 76rpx; min-height: 80rpx; }
+.dab--qa .dab__icon { width: 38rpx; height: 38rpx; }
+.dab--qa .dab__count { font-size: 23rpx; font-weight: 400; }
+.dab--qa .dab__composer-trigger--hover,
+.dab--qa .dab__action--hover { transform: none; }

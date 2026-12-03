@@ -1,4 +1,8 @@
 <view class="mine">
+  <view class="mine__navbar">
+    <quanta-navbar variant="brand" title="我的" bind:metrics="onNavMetrics" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
   <view class="mine__header">
     <profile-header
       loading="{{profileLoading}}"
@@ -36,18 +40,47 @@
     </view>
   </view>
 
-  <view class="mine__section">
-    <view class="mine__section-title">常用入口</view>
-    <entry-grid entries="{{assetEntries}}" bind:select="onAssetSelect" />
+  <view class="mine__content-card">
+    <view class="mine__section-title">我的内容</view>
+    <view class="mine__entry-grid">
+      <view
+        wx:for="{{assetEntries}}"
+        wx:key="key"
+        class="mine__entry"
+        role="button"
+        aria-label="{{item.title}}"
+        hover-class="mine__entry--pressed"
+        data-key="{{item.key}}"
+        bindtap="onAssetTap"
+      >
+        <view class="mine__entry-icon-wrap mine__entry-icon-wrap--{{item.key}}">
+          <image wx:if="{{item.icon}}" class="mine__entry-icon" src="{{item.icon}}" mode="aspectFit" />
+          <view wx:else class="mine__entry-icon mine__entry-icon--fallback mine__entry-icon--{{item.key}}" aria-hidden="true" />
+        </view>
+        <text class="mine__entry-title">{{item.title}}</text>
+      </view>
+    </view>
   </view>
 
-  <view class="mine__section mine__section--list">
-    <entry-list-item
-      wx:for="{{functionEntries}}"
-      wx:key="key"
-      entry="{{item}}"
-      bind:tap="onFunctionTap"
-    />
+  <view
+    wx:if="{{functionEntries.length > 0 && functionEntries[0]}}"
+    class="mine__auth-card"
+    role="button"
+    aria-label="{{functionEntries[0].title}}"
+    hover-class="mine__auth-card--pressed"
+    data-key="{{functionEntries[0].key}}"
+    bindtap="onAuthTap"
+  >
+    <view class="mine__auth-icon-wrap">
+      <image wx:if="{{functionEntries[0].icon}}" class="mine__auth-icon" src="{{functionEntries[0].icon}}" mode="aspectFit" />
+      <view wx:else class="mine__auth-icon mine__auth-icon--fallback" aria-hidden="true" />
+    </view>
+    <view class="mine__auth-copy">
+      <text class="mine__auth-title">{{functionEntries[0].title}}</text>
+    </view>
+    <text wx:if="{{functionEntries[0].subtitle && (profileLoading || profileErrorType)}}" class="mine__auth-status mine__auth-status--neutral">{{functionEntries[0].subtitle}}</text>
+    <text wx:elif="{{functionEntries[0].subtitle}}" class="mine__auth-status mine__auth-status--{{headerAuthBadgeTone}}">{{functionEntries[0].subtitle}}</text>
+    <view class="mine__auth-chevron" aria-hidden="true" />
   </view>
 
   <view class="mine__safe-bottom" />

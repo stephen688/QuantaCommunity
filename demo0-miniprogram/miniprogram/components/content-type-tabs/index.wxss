@@ -37,3 +37,9 @@
   border-radius: 3rpx;
   background-color: var(--color-brand, #1e5a4c);
 }
+
+.tabs--quanta { min-height: 91rpx; padding: 0; border: 0; gap: 51rpx; }
+.tabs--quanta .tab { min-width: 61rpx; display: flex; align-items: center; padding: 0; }
+.tabs--quanta .tab__text { font-size: 27rpx; color: #747b8a; }
+.tabs--quanta .tab--active .tab__text { color: #c94f00; }
+.tabs--quanta .tab__underline { width: 44rpx; margin-left: -22rpx; bottom: 10rpx; background: #ff6700; }

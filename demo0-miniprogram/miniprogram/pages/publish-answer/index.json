@@ -1,6 +1,9 @@
 {
   "navigationBarTitleText": "发布回答",
   "usingComponents": {
-    "state-block": "/components/state-block/index"
-  }
+    "state-block": "/components/state-block/index",
+    "quanta-navbar": "/components/quanta-navbar/index"
+  },
+  "navigationStyle": "custom",
+  "backgroundColor": "#f6f7f9"
 }
