@@ -1,4 +1,6 @@
 <script setup>
+import { parseOptionalPositiveId } from '../../utils/admin-query.js'
+import { createLatestRequest } from '../../utils/latest-request.js'
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ChatLineRound, Clock, CircleCheck, CircleClose } from '@element-plus/icons-vue'
@@ -15,6 +17,7 @@ import {
   pickModeration,
 } from '../../utils/moderation'
 
+const listRequests = createLatestRequest()
 const { hasAuthority } = usePermission()
 
 const tableLoading = ref(false)
@@ -37,6 +40,7 @@ const rejectTarget = ref(null)
 const rejectReason = ref('')
 
 const detailVisible = ref(false)
+const detailRequests = createLatestRequest(() => detailVisible.value)
 const detailLoading = ref(false)
 const answerDetail = ref(null)
 const detailModeration = ref(null)
@@ -46,18 +50,15 @@ const postAuditLabel = { 0: '待审核', 1: '已通过', 2: '已驳回' }
 
 function buildPageParams() {
   const p = { pageNum: query.pageNum, pageSize: query.pageSize }
-  const idStr = String(query.contentId ?? '').trim()
-  if (idStr) {
-    const n = Number(idStr)
-    if (!Number.isNaN(n) && n > 0) p.contentId = n
-  }
+  const contentId = parseOptionalPositiveId(query.contentId)
+  if (contentId !== undefined) p.contentId = contentId
   if (query.auditStatus !== undefined && query.auditStatus !== null && query.auditStatus !== '') {
     p.auditStatus = query.auditStatus
   }
   return p
 }
 
-async function loadModerationForRows(rows) {
+async function loadModerationForRows(rows, isCurrent) {
   if (!Array.isArray(rows) || rows.length === 0) {
     moderationMap.value = {}
     return
@@ -66,26 +67,38 @@ async function loadModerationForRows(rows) {
     const queries = buildModerationQueries(
       rows.map((row) => ({ targetType: 'ANSWER', targetId: row.answerId })),
     )
-    moderationMap.value = queries.length ? ((await moderationApi.batchLatest(queries)) ?? {}) : {}
+    const result = queries.length ? ((await moderationApi.batchLatest(queries)) ?? {}) : {}
+    if (isCurrent()) moderationMap.value = result
   } catch {
+    if (!isCurrent()) return
     moderationMap.value = {}
   }
 }
 
 async function fetchList() {
+  const isCurrent = listRequests.begin()
+  let params
+  try { params = buildPageParams() } catch (error) {
+    tableLoading.value = false
+    ElMessage.warning(error.message)
+    return
+  }
   loadError.value = null
   tableLoading.value = true
   try {
-    const data = await answerApi.page(buildPageParams())
+    const data = await answerApi.page(params)
+    if (!isCurrent()) return
     total.value = Number(data?.total ?? 0)
     list.value = Array.isArray(data?.records) ? data.records : []
-    await loadModerationForRows(list.value)
+    await loadModerationForRows(list.value, isCurrent)
   } catch (err) {
+    if (!isCurrent()) return
     list.value = []
     total.value = 0
     moderationMap.value = {}
     loadError.value = { message: friendlyListError(err) }
   } finally {
+    if (!isCurrent()) return
     tableLoading.value = false
     initialComplete.value = true
   }
@@ -168,23 +181,28 @@ function aiRecord(row) {
 }
 
 async function openDetail(row) {
+  const isCurrent = detailRequests.begin()
   detailVisible.value = true
   answerDetail.value = row ? { ...row } : null
   detailLoading.value = false
   detailModeration.value = aiRecord(row)
   if (!detailModeration.value && row?.answerId) {
     try {
-      detailModeration.value = await moderationApi.latest({
+      const result = await moderationApi.latest({
         targetType: 'ANSWER',
         targetId: row.answerId,
       })
+      if (isCurrent()) detailModeration.value = result
     } catch {
+    if (!isCurrent()) return
       detailModeration.value = null
     }
   }
 }
 
 function onDetailClosed() {
+  if (detailVisible.value) return
+  detailRequests.invalidate()
   answerDetail.value = null
   detailModeration.value = null
 }
@@ -391,7 +409,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer
+    <el-drawer append-to-body
       v-model="detailVisible"
       title="回答详情"
       size="520px"

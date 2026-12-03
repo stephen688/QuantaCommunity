@@ -44,6 +44,8 @@ async function loadUserListComponent(control) {
     .replaceAll("from '../../api/adminRole'", "from './.user-list-race-stubs.mjs'")
     .replaceAll("from '../../router'", "from './.user-list-race-stubs.mjs'")
     .replaceAll("from '../../utils/admin-role.js'", "from './src/utils/admin-role.js'")
+    .replaceAll("from '../../utils/latest-request.js'", "from './src/utils/latest-request.js'")
+    .replaceAll("from '../../utils/user-access-sync.js'", "from './src/utils/user-access-sync.js'")
 
   await writeFile(stubModulePath, `
 const c = globalThis.__userListRaceControl
@@ -54,6 +56,7 @@ export const userApi = {
   getById: (id) => c.details.get(String(id)),
   ban: async () => undefined,
   unban: async () => undefined,
+  getAccessSync: async () => ({ status: 'NONE' }),
 }
 export const adminRoleApi = {
   getUserRoles: (id) => {

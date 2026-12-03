@@ -1,5 +1,10 @@
 <script setup>
 
+import { parseOptionalPositiveId } from '../../utils/admin-query.js'
+
+import { createLatestRequest } from '../../utils/latest-request.js'
+
+
 import { computed, reactive, ref, onMounted } from 'vue'
 
 import { ElMessage } from 'element-plus'
@@ -30,7 +35,8 @@ import {
 
 } from '../../utils/moderation'
 
-const { hasAuthority } = usePermission()
+const listRequests = createLatestRequest()
+const { hasAuthority, hasAnyAuthority } = usePermission()
 
 
 
@@ -76,15 +82,9 @@ function buildPageParams() {
 
   const p = { pageNum: query.pageNum, pageSize: query.pageSize }
 
-  const idStr = String(query.contentId ?? '').trim()
+  const contentId = parseOptionalPositiveId(query.contentId)
 
-  if (idStr) {
-
-    const n = Number(idStr)
-
-    if (!Number.isNaN(n) && n > 0) p.contentId = n
-
-  }
+  if (contentId !== undefined) p.contentId = contentId
 
   if (query.auditStatus !== undefined && query.auditStatus !== null && query.auditStatus !== '') {
 
@@ -98,7 +98,7 @@ function buildPageParams() {
 
 
 
-async function loadModerationForRows(rows) {
+async function loadModerationForRows(rows, isCurrent) {
 
   if (!Array.isArray(rows) || rows.length === 0) {
 
@@ -124,9 +124,13 @@ async function loadModerationForRows(rows) {
 
     }
 
-    moderationMap.value = (await moderationApi.batchLatest(queries)) ?? {}
+    const result = (await moderationApi.batchLatest(queries)) ?? {}
+
+    if (isCurrent()) moderationMap.value = result
 
   } catch {
+
+    if (!isCurrent()) return
 
     moderationMap.value = {}
 
@@ -138,21 +142,39 @@ async function loadModerationForRows(rows) {
 
 async function fetchList() {
 
+  const isCurrent = listRequests.begin()
+
+  let params
+
+  try { params = buildPageParams() } catch (error) {
+
+    tableLoading.value = false
+
+    ElMessage.warning(error.message)
+
+    return
+
+  }
+
   loadError.value = null
 
   tableLoading.value = true
 
   try {
 
-    const data = await commentApi.page(buildPageParams())
+    const data = await commentApi.page(params)
+
+    if (!isCurrent()) return
 
     total.value = Number(data?.total ?? 0)
 
     list.value = Array.isArray(data?.records) ? data.records : []
 
-    await loadModerationForRows(list.value)
+    await loadModerationForRows(list.value, isCurrent)
 
   } catch (err) {
+
+    if (!isCurrent()) return
 
     list.value = []
 
@@ -163,6 +185,8 @@ async function fetchList() {
     loadError.value = { message: friendlyListError(err) }
 
   } finally {
+
+    if (!isCurrent()) return
 
     tableLoading.value = false
 
@@ -602,9 +626,7 @@ onMounted(() => {
 
         </el-table-column>
 
-        <el-table-column prop="createTime" label="创建时间" width="170" />
-
-        <el-table-column label="操作" width="280" fixed="right" align="center">
+        <el-table-column v-if="hasAnyAuthority(['CONTENT_AUDIT', 'CONTENT_DELETE'])" label="操作" width="280" fixed="right" align="center">
 
           <template #default="{ row }">
 

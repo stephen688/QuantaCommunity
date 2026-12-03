@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { authApi } from '../../api/auth'
 import { useUserStore } from '../../stores/user'
-import { loginAdminSession } from '../../utils/admin-session'
+import { loginAdminSession, resolveAdminRedirect } from '../../utils/admin-session'
 
 const router = useRouter()
 const route = useRoute()
@@ -32,15 +32,14 @@ async function onSubmit() {
     await loginAdminSession({ api: authApi, store: userStore, ...form, useDevCode: useDevCode.value, isDevelopment })
     form.password = ''
 
+    await router.replace(resolveAdminRedirect(route.query.redirect))
     ElMessage.success('登录成功')
-    const raw = route.query.redirect
-    const target =
-      typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//')
-        ? raw
-        : '/dashboard'
-    await router.replace(target)
   } catch (e) {
-    userStore.clearSession()
+    if (userStore.token && !userStore.securityLoaded) {
+      form.password = ''
+      await router.replace({ name: 'SessionUnavailable', query: { redirect: resolveAdminRedirect(route.query.redirect) } })
+      return
+    }
     if (!error.value) {
       error.value = e?.response?.data?.msg || e?.message || '登录失败，请稍后重试'
     }

@@ -1,5 +1,7 @@
 <script setup>
-import { computed, reactive, ref, onMounted } from 'vue'
+import { createLatestRequest } from '../../utils/latest-request.js'
+import { accessSyncLabel, createUserAccessSyncMonitor } from '../../utils/user-access-sync.js'
+import { computed, reactive, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { User } from '@element-plus/icons-vue'
 import PageHeader from '../../components/PageHeader.vue'
@@ -15,6 +17,7 @@ import {
   isRoleMutationDisabled,
 } from '../../utils/admin-role.js'
 
+const listRequests = createLatestRequest()
 const { hasAuthority, userStore } = usePermission()
 
 const roleLabelMap = Object.fromEntries(
@@ -47,8 +50,16 @@ const detail = ref(null)
 const roleReadState = ref('idle')
 const roleReadError = ref('')
 const roleActionLoading = reactive({})
+const roleManager = ref(null)
 let detailRequestGeneration = 0
 let detailRequestUserId = null
+const accessSync = reactive({})
+const accessActionLoading = reactive({})
+const accessMonitor = createUserAccessSyncMonitor({
+  read: (id) => userApi.getAccessSync(id),
+  publish: (id, state) => { accessSync[id] = state },
+})
+onBeforeUnmount(accessMonitor.dispose)
 
 function buildPageParams() {
   const p = {
@@ -77,17 +88,21 @@ function friendlyListError(err) {
 }
 
 async function fetchList() {
+  const isCurrent = listRequests.begin()
   loadError.value = null
   tableLoading.value = true
   try {
     const data = await userApi.page(buildPageParams())
+    if (!isCurrent()) return
     total.value = Number(data?.total ?? 0)
     list.value = Array.isArray(data?.records) ? data.records : []
   } catch (err) {
+    if (!isCurrent()) return
     list.value = []
     total.value = 0
     loadError.value = { message: friendlyListError(err) }
   } finally {
+    if (!isCurrent()) return
     tableLoading.value = false
     initialComplete.value = true
   }
@@ -126,13 +141,32 @@ function onSizeChange(s) {
 }
 
 async function confirmBan(id) {
-  await userApi.ban(id)
-  await afterBanUnban()
+  await submitAccessChange(id, userApi.ban)
 }
 
 async function confirmUnban(id) {
-  await userApi.unban(id)
-  await afterBanUnban()
+  await submitAccessChange(id, userApi.unban)
+}
+
+async function submitAccessChange(id, operation) {
+  if (accessActionLoading[id]) return
+  accessActionLoading[id] = true
+  accessMonitor.stop(id)
+  try {
+    const accepted = await operation(id)
+    void accessMonitor.watch(id, accepted)
+    ElMessage.success('操作已提交')
+    await afterBanUnban()
+  } catch {
+    // 写请求的错误由请求层提示；继续读取最新状态，恢复可能正在同步的旧操作。
+    if (hasAuthority('USER_BAN')) void accessMonitor.watch(id)
+  } finally {
+    delete accessActionLoading[id]
+  }
+}
+
+function accessSyncTagType(v) {
+  return v === 'APPLIED' ? 'success' : v === 'FAILED' ? 'danger' : 'warning'
 }
 
 const authStatusLabel = {
@@ -256,6 +290,7 @@ async function openDetail(row) {
       return
     }
     detail.value = { ...userInfo, roles: null }
+    if (hasAuthority('USER_BAN') && !accessActionLoading[row.id]) void accessMonitor.watch(row.id)
   } catch {
     if (isCurrentDetailRequest(row.id, generation)) {
       onDrawerVisibilityChange(false)
@@ -270,6 +305,16 @@ async function openDetail(row) {
     return
   }
   await refreshRoles(row.id, generation)
+}
+
+/** 复用详情中的角色编辑区，并在加载完成后定位到该区。 */
+async function openRoleManager(row) {
+  if (!hasAuthority('ROLE_MANAGE')) return
+  await openDetail(row)
+  await nextTick()
+  if (String(detail.value?.id) === String(row.id)) {
+    roleManager.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
 }
 
 function roleActionKey(userId, roleCode) {
@@ -397,7 +442,6 @@ async function changeRole(roleCode) {
 }
 
 async function afterBanUnban() {
-  ElMessage.success('操作成功')
   await fetchList()
   const userId = detail.value?.id
   const generation = detailRequestGeneration
@@ -517,12 +561,23 @@ onMounted(() => {
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column v-if="hasAuthority('USER_BAN')" label="同步状态" width="105" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="accessSyncLabel(accessSync[row.id]?.status)" :type="accessSyncTagType(accessSync[row.id]?.status)" size="small">
+                {{ accessSyncLabel(accessSync[row.id]?.status) }}
+              </el-tag>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="createTime" label="创建时间" width="170" align="left" />
-          <el-table-column label="操作" width="248" fixed="right" align="right" header-align="right">
+          <el-table-column label="操作" :width="hasAuthority('ROLE_MANAGE') ? 340 : 248" fixed="right" align="right" header-align="right">
             <template #default="{ row }">
               <div class="action-cell">
                 <el-button type="primary" plain size="small" class="action-detail" @click="openDetail(row)">
                   查看详情
+                </el-button>
+                <el-button v-if="hasAuthority('ROLE_MANAGE')" type="primary" plain size="small" @click="openRoleManager(row)">
+                  设置角色
                 </el-button>
                 <template v-if="row.accountStatus === 1 && hasAuthority('USER_BAN')">
                   <el-popconfirm title="确定解封该用户？" width="220" @confirm="confirmUnban(row.id)">
@@ -559,7 +614,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer
+    <el-drawer append-to-body
       :model-value="drawerVisible"
       @update:model-value="onDrawerVisibilityChange"
       title="用户详情"
@@ -609,8 +664,19 @@ onMounted(() => {
             <span v-else>{{ formatRoles(detail.roles) }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="账号状态">{{ labelAccount(detail.accountStatus) }}</el-descriptions-item>
+          <el-descriptions-item
+            v-if="hasAuthority('USER_BAN') && accessSyncLabel(accessSync[detail.id]?.status)"
+            label="同步状态"
+          >
+            <el-tag :type="accessSyncTagType(accessSync[detail.id]?.status)" size="small">
+              {{ accessSyncLabel(accessSync[detail.id]?.status) }}
+            </el-tag>
+            <div v-if="accessSync[detail.id]?.status === 'FAILED'">
+              事件 ID {{ accessSync[detail.id].eventId }}，可在事件中心定位。
+            </div>
+          </el-descriptions-item>
         </el-descriptions>
-        <div v-if="hasAuthority('ROLE_MANAGE')" class="role-manager" data-testid="role-manager">
+        <div v-if="hasAuthority('ROLE_MANAGE')" ref="roleManager" class="role-manager" data-testid="role-manager">
           <div class="role-manager-heading">
             <div>
               <h4>角色管理</h4>

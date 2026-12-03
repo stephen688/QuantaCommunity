@@ -6,6 +6,7 @@ export const userApi = {
   getById: (id) => request.get(`/admin/user/${id}`),
   ban: (userId) => request.post(`/admin/user/ban/${userId}`),
   unban: (userId) => request.post(`/admin/user/unban/${userId}`),
+  getAccessSync: (userId) => request.get(`/admin/user/${userId}/access-sync`, { skipGlobalError: true }),
 }
 
 export default userApi

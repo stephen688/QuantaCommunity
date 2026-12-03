@@ -5,6 +5,8 @@ import router from '../router'
 import { useUserStore } from '../stores/user'
 import { installApiMock } from '../mock/installApiMock'
 import { normalizeApiData } from '../utils/normalizeApiData'
+import { isCurrentSessionRequest } from '../utils/admin-session'
+import { canSendAdminRequest } from '../utils/admin-access'
 
 const rawBase = import.meta.env.VITE_API_BASE
 const baseURL =
@@ -43,7 +45,8 @@ function clearAuth() {
   }
 }
 
-function handleUnauthorized(msg) {
+function handleUnauthorized(msg, config) {
+  if (!isCurrentSessionRequest(config?.sessionToken, localStorage.getItem('token'))) return
   clearAuth()
   ElMessage.error(msg || '登录失效，请重新登录')
   const current = router.currentRoute.value
@@ -60,7 +63,13 @@ function extractRetryAfterSeconds(error) {
 }
 
 request.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token')
+  const pinia = getActivePinia()
+  if (!canSendAdminRequest(pinia ? useUserStore(pinia) : {}, config)) {
+    return Promise.reject(Object.assign(new Error('没有权限执行该操作'), { status: 403, config }))
+  }
+  const isLogin = config.url === '/admin/auth/login' || config.url === '/user/login'
+  const token = isLogin ? '' : localStorage.getItem('token')
+  config.sessionToken = token || ''
   if (token) {
     config.headers = config.headers ?? {}
     config.headers.authorization = token
@@ -76,14 +85,14 @@ request.interceptors.response.use(
         return normalizeApiData(payload.data)
       }
       if (payload.code === 401) {
-        handleUnauthorized(payload.msg)
-        return Promise.reject(new Error(payload.msg || '401'))
+        handleUnauthorized(payload.msg, response.config)
+        return Promise.reject(Object.assign(new Error(payload.msg || '401'), { status: 401 }))
       }
       if (payload.code === 403) {
         if (!response.config.skipGlobalError) {
           ElMessage.error(payload.msg || '没有权限执行该操作')
         }
-        return Promise.reject(new Error(payload.msg || '403'))
+        return Promise.reject(Object.assign(new Error(payload.msg || '403'), { status: 403 }))
       }
       if (payload.code === 429) {
         if (!response.config.skipGlobalError) {
@@ -94,7 +103,7 @@ request.interceptors.response.use(
       if (!response.config.skipGlobalError) {
         ElMessage.error(payload.msg || '请求失败')
       }
-      return Promise.reject(new Error(payload.msg || 'error'))
+      return Promise.reject(Object.assign(new Error(payload.msg || 'error'), { status: payload.code }))
     }
     return payload
   },
@@ -103,7 +112,7 @@ request.interceptors.response.use(
     const data = error.response?.data
     if (status === 401) {
       const msg = data?.msg || error.message
-      handleUnauthorized(msg)
+      handleUnauthorized(msg, error.config)
       return Promise.reject(error)
     }
     if (status === 403) {

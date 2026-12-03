@@ -27,6 +27,12 @@ export const useUserStore = defineStore('user', () => {
 
   function setSession(payload = {}) {
     if ('token' in payload) {
+      if (token.value !== (payload.token ?? '')) {
+        roles.value = []
+        authorities.value = []
+        verified.value = false
+        securityLoaded.value = false
+      }
       token.value = payload.token ?? ''
       if (token.value) {
         localStorage.setItem(TOKEN_KEY, token.value)

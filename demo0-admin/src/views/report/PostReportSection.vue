@@ -1,4 +1,6 @@
 <script setup>
+import { missingReportTarget, reportTargetError } from '../../utils/report-target.js'
+import { createLatestRequest } from '../../utils/latest-request.js'
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Clock, Refresh, CircleCheck, CircleClose, Document } from '@element-plus/icons-vue'
@@ -7,6 +9,7 @@ import { publicReadApi } from '../../api/publicRead'
 import { usePermission } from '../../composables/usePermission'
 import TableEmptyState from '../../components/TableEmptyState.vue'
 
+const listRequests = createLatestRequest()
 const { hasAuthority } = usePermission()
 
 const tableLoading = ref(false)
@@ -22,6 +25,7 @@ const query = reactive({
 })
 
 const handleVisible = ref(false)
+const handleRequests = createLatestRequest(() => handleVisible.value)
 const handleLoading = ref(false)
 const currentReport = ref(null)
 const handleForm = reactive({
@@ -30,11 +34,14 @@ const handleForm = reactive({
 })
 
 const drawerVisible = ref(false)
+const detailRequests = createLatestRequest(() => drawerVisible.value)
 const detailLoading = ref(false)
+const detailError = ref(null)
 const detailReport = ref(null)
 const contentDetail = ref(null)
 
 const handleTargetLoading = ref(false)
+const handleTargetError = ref(null)
 const handleTargetDetail = ref(null)
 
 const postTypeLabel = { 1: '生活求助', 2: '专业问答' }
@@ -80,17 +87,21 @@ function buildPageParams() {
 }
 
 async function fetchList() {
+  const isCurrent = listRequests.begin()
   loadError.value = null
   tableLoading.value = true
   try {
     const data = await contentApi.reportPage(buildPageParams())
+    if (!isCurrent()) return
     total.value = Number(data?.total ?? 0)
     list.value = Array.isArray(data?.records) ? data.records : []
   } catch (err) {
+    if (!isCurrent()) return
     list.value = []
     total.value = 0
     loadError.value = { message: friendlyListError(err) }
   } finally {
+    if (!isCurrent()) return
     tableLoading.value = false
     initialComplete.value = true
   }
@@ -184,41 +195,52 @@ function canHandle(row) {
 }
 
 async function openDetail(row) {
+  const isCurrent = detailRequests.begin()
   detailReport.value = row
-  contentDetail.value = null
   drawerVisible.value = true
+  contentDetail.value = null
+  detailError.value = null
   detailLoading.value = true
   try {
-    contentDetail.value = await publicReadApi.getContentDetail(row.contentId)
-  } catch {
-    contentDetail.value = null
+    const data = await publicReadApi.getContentDetail(row.contentId)
+    if (!isCurrent()) return
+    contentDetail.value = data
+    if (!data) detailError.value = missingReportTarget('帖子')
+  } catch (error) {
+    if (isCurrent()) detailError.value = reportTargetError(error, '帖子')
   } finally {
-    detailLoading.value = false
+    if (isCurrent()) detailLoading.value = false
   }
 }
 
 function onDetailClosed() {
+  if (drawerVisible.value) return
+  detailRequests.invalidate()
   detailReport.value = null
   contentDetail.value = null
 }
 
-async function openHandle(row) {
-  if (!hasAuthority('CONTENT_AUDIT')) {
-    ElMessage.warning('当前账号没有举报处理权限')
-    return
+async function openHandle(row, retry = false) {
+  const isCurrent = handleRequests.begin()
+  if (!hasAuthority('CONTENT_AUDIT')) return
+  if (!retry) {
+    handleForm.handleResult = handleResultOptions.value[0]?.value ?? null
+    handleForm.handleRemark = ''
   }
   currentReport.value = row
-  handleForm.handleResult = handleResultOptions.value[0]?.value ?? null
-  handleForm.handleRemark = ''
-  handleTargetDetail.value = null
   handleVisible.value = true
+  handleTargetDetail.value = null
+  handleTargetError.value = null
   handleTargetLoading.value = true
   try {
-    handleTargetDetail.value = await publicReadApi.getContentDetail(row.contentId)
-  } catch {
-    handleTargetDetail.value = null
+    const data = await publicReadApi.getContentDetail(row.contentId)
+    if (!isCurrent()) return
+    handleTargetDetail.value = data
+    if (!data) handleTargetError.value = missingReportTarget('帖子')
+  } catch (error) {
+    if (isCurrent()) handleTargetError.value = reportTargetError(error, '帖子')
   } finally {
-    handleTargetLoading.value = false
+    if (isCurrent()) handleTargetLoading.value = false
   }
 }
 
@@ -244,6 +266,8 @@ async function submitHandle() {
 }
 
 function onHandleDialogClosed() {
+  if (handleVisible.value) return
+  handleRequests.invalidate()
   currentReport.value = null
   handleTargetDetail.value = null
 }
@@ -312,11 +336,9 @@ onMounted(() => {
         </template>
         <el-table-column prop="id" label="举报ID" width="88" />
         <el-table-column prop="contentId" label="帖子ID" width="88" />
-        <el-table-column label="举报人" width="144" show-overflow-tooltip>
+        <el-table-column label="举报人ID" width="120">
           <template #default="{ row }">
-            <span v-if="row.reporterNickName">{{ row.reporterNickName }}</span>
-            <span v-else class="muted">—</span>
-            <span class="muted reporter-id"> {{ row.reporterId }}</span>
+            {{ row.reporterId }}
           </template>
         </el-table-column>
         <el-table-column label="类型" width="112" align="center">
@@ -335,13 +357,6 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="目标帖子" min-width="168" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.targetTitle || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="举报说明" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.reportReason || '—' }}</template>
-        </el-table-column>
-        <el-table-column prop="createTime" label="举报时间" width="170" />
         <el-table-column prop="handleRemark" label="备注" min-width="120" show-overflow-tooltip />
         <el-table-column label="操作" width="200" fixed="right" align="right" header-align="right">
           <template #default="{ row }">
@@ -371,7 +386,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer
+    <el-drawer append-to-body
       v-model="drawerVisible"
       title="帖子举报详情"
       size="520px"
@@ -387,7 +402,7 @@ onMounted(() => {
           </div>
           <div class="portal-detail-summary-main">
             <h3 class="portal-detail-summary-title portal-detail-summary-title--clamp">
-              {{ detailReport.targetTitle || contentDetail?.title || '—' }}
+              {{ contentDetail?.title || `帖子 ${detailReport.contentId}` }}
             </h3>
             <div class="portal-detail-summary-meta">
               <span class="portal-badge portal-badge--muted">举报 {{ detailReport.id }}</span>
@@ -401,15 +416,12 @@ onMounted(() => {
               </span>
             </div>
             <p class="portal-detail-summary-sub">
-              举报人 {{ detailReport.reporterNickName || '—' }}（{{ detailReport.reporterId }}）·
+              举报人 ID {{ detailReport.reporterId }}·
               {{ detailReport.createTime ?? '—' }}
             </p>
           </div>
         </div>
         <el-descriptions class="portal-details-in-drawer" title="举报与处置" :column="1" border>
-          <el-descriptions-item label="举报说明">
-            <pre class="portal-readonly-block">{{ detailReport.reportReason || '（未填写）' }}</pre>
-          </el-descriptions-item>
           <el-descriptions-item label="备注">{{ detailReport.handleRemark || '—' }}</el-descriptions-item>
         </el-descriptions>
         <template v-if="contentDetail">
@@ -418,8 +430,14 @@ onMounted(() => {
             <el-descriptions-item label="正文">
               <pre class="portal-readonly-block">{{ contentDetail.content ?? '—' }}</pre>
             </el-descriptions-item>
+            <el-descriptions-item v-if="contentDetail.imageUrls?.length" label="图片">
+              <div class="report-target-images">
+                <el-image v-for="url in contentDetail.imageUrls" :key="url" :src="url" :preview-src-list="contentDetail.imageUrls" preview-teleported fit="cover" />
+              </div>
+            </el-descriptions-item>
             <el-descriptions-item label="类型">{{ labelPostType(contentDetail.contentType) }}</el-descriptions-item>
             <el-descriptions-item label="发布者 ID">{{ contentDetail.publishUserId ?? '—' }}</el-descriptions-item>
+            <el-descriptions-item label="删除状态">{{ Number(contentDetail.isDeleted) === 1 ? '已软删除' : '未删除' }}</el-descriptions-item>
             <el-descriptions-item label="审核">
               <span
                 class="portal-badge"
@@ -429,17 +447,13 @@ onMounted(() => {
               </span>
             </el-descriptions-item>
             <el-descriptions-item label="发布时间">{{ contentDetail.createTime ?? '—' }}</el-descriptions-item>
-            <el-descriptions-item label="驳回原因">{{ contentDetail.rejectReason || '—' }}</el-descriptions-item>
+            <el-descriptions-item v-if="Number(contentDetail.auditStatus) === 2 && contentDetail.rejectReason" label="最近机审驳回原因">{{ contentDetail.rejectReason }}</el-descriptions-item>
           </el-descriptions>
         </template>
-        <el-alert
-          v-else
-          type="warning"
-          title="未能加载帖子原文"
-          description="可能被删除或无权限查看，仍可依据举报说明与其它字段处置。"
-          :closable="false"
-          show-icon
-        />
+        <div v-else-if="detailError">
+          <el-alert :title="detailError.message" type="warning" :closable="false" show-icon />
+          <el-button v-if="detailError.canRetry" :icon="Refresh" @click="openDetail(detailReport)">重试原文</el-button>
+        </div>
       </div>
     </el-drawer>
 
@@ -456,13 +470,10 @@ onMounted(() => {
           <el-descriptions-item label="帖子 ID">{{ currentReport.contentId }}</el-descriptions-item>
           <el-descriptions-item label="投诉类型">{{ labelReportType(currentReport.reportType) }}</el-descriptions-item>
           <el-descriptions-item label="举报人">
-            {{ currentReport.reporterNickName || '—' }}（{{ currentReport.reporterId }}）
+            {{ currentReport.reporterId }}
           </el-descriptions-item>
           <el-descriptions-item label="举报时间">{{ currentReport.createTime }}</el-descriptions-item>
           <el-descriptions-item label="工单状态">{{ labelStatus(currentReport.status) }}</el-descriptions-item>
-          <el-descriptions-item label="举报说明">
-            <pre class="portal-readonly-block">{{ currentReport.reportReason || '（未填写）' }}</pre>
-          </el-descriptions-item>
         </el-descriptions>
         <div v-loading="handleTargetLoading" class="report-handle-target">
           <el-descriptions
@@ -476,18 +487,20 @@ onMounted(() => {
             <el-descriptions-item label="正文">
               <pre class="portal-readonly-block">{{ handleTargetDetail.content ?? '—' }}</pre>
             </el-descriptions-item>
+            <el-descriptions-item v-if="handleTargetDetail.imageUrls?.length" label="图片">
+              <div class="report-target-images">
+                <el-image v-for="url in handleTargetDetail.imageUrls" :key="url" :src="url" :preview-src-list="handleTargetDetail.imageUrls" preview-teleported fit="cover" />
+              </div>
+            </el-descriptions-item>
             <el-descriptions-item label="类型">{{ labelPostType(handleTargetDetail.contentType) }}</el-descriptions-item>
             <el-descriptions-item label="发布者 ID">{{ handleTargetDetail.publishUserId ?? '—' }}</el-descriptions-item>
+            <el-descriptions-item label="删除状态">{{ Number(handleTargetDetail.isDeleted) === 1 ? '已软删除' : '未删除' }}</el-descriptions-item>
             <el-descriptions-item label="审核">{{ labelPostAudit(handleTargetDetail.auditStatus) }}</el-descriptions-item>
           </el-descriptions>
-          <el-alert
-            v-else-if="!handleTargetLoading"
-            type="warning"
-            title="未加载到帖子正文"
-            :closable="false"
-            show-icon
-            class="report-handle-alert"
-          />
+          <div v-else-if="!handleTargetLoading && handleTargetError" class="report-handle-alert">
+            <el-alert :title="handleTargetError.message" type="warning" :closable="false" show-icon />
+            <el-button v-if="handleTargetError.canRetry" :icon="Refresh" @click="openHandle(currentReport, true)">重试原文</el-button>
+          </div>
         </div>
         <el-form label-width="100px" class="report-handle-form">
           <el-form-item label="处理结果" required>
@@ -518,6 +531,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.report-target-images { display: flex; flex-wrap: wrap; gap: 8px; }
+.report-target-images .el-image { width: 100px; height: 100px; }
 .report-section {
   display: flex;
   flex-direction: column;

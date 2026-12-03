@@ -484,14 +484,16 @@ body {
   gap: 4px;
 }
 
-.portal-page .drawer-footer {
+.portal-page .drawer-footer,
+.portal-drawer .drawer-footer {
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.portal-page .drawer-footer .el-button {
+.portal-page .drawer-footer .el-button,
+.portal-drawer .drawer-footer .el-button {
   cursor: pointer;
   transition: var(--admin-transition);
 }
