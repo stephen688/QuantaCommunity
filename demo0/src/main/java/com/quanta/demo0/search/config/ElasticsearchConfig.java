@@ -5,6 +5,9 @@ import co.elastic.clients.json.jackson.JacksonJsonpMapper;
 import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.rest_client.RestClientTransport;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.datatype.jsr310.ser.LocalDateTimeSerializer;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.http.HttpHost;
 import org.elasticsearch.client.RestClient;
@@ -12,6 +15,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 /**
  * Elasticsearch 配置类
@@ -38,6 +43,8 @@ import org.springframework.context.annotation.Configuration;
 @Slf4j
 public class ElasticsearchConfig {
 
+    private static final DateTimeFormatter INDEX_DATE_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
+
     @Value("${spring.elasticsearch.host}")
     private String host;
 
@@ -63,15 +70,20 @@ public class ElasticsearchConfig {
     /**
      * Transport 负责 JSON 映射，并在关闭时一并关闭底层 RestClient。
      *
-     * JacksonJsonpMapper 复用 Spring 容器里 Boot 配好的 ObjectMapper：
-     * LocalDateTime 等 java.time 类型的序列化行为与全局 REST 接口保持一致。
+     * 现有 content 和 answer 索引接受不带时区的秒级时间。只在 ES 写入时采用这个格式，
+     * 保留原本的本地时间语义和 REST 接口的 JSON 精度。
      */
     @Bean(destroyMethod = "close")
     public ElasticsearchTransport elasticsearchTransport(RestClient elasticsearchRestClient,
                                                           ObjectMapper objectMapper) {
+        SimpleModule indexDates = new SimpleModule("elasticsearch-index-dates");
+        indexDates.addSerializer(LocalDateTime.class, new LocalDateTimeSerializer(INDEX_DATE_FORMAT));
+        ObjectMapper indexMapper = objectMapper.copy()
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                .registerModule(indexDates);
         return new RestClientTransport(
                 elasticsearchRestClient,
-                new JacksonJsonpMapper(objectMapper)
+                new JacksonJsonpMapper(indexMapper)
         );
     }
 
