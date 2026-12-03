@@ -255,6 +255,8 @@ def main() -> int:
     parser.add_argument("--git-sha", required=True)
     parser.add_argument("--summary-json", type=Path, required=True)
     parser.add_argument("--summary-md", type=Path, required=True)
+    parser.add_argument("--report-langfuse", action="store_true")
+    parser.add_argument("--eval-run")
     args = parser.parse_args()
 
     raw = json.loads(args.raw.read_text(encoding="utf-8"))
@@ -270,6 +272,34 @@ def main() -> int:
     else:
         redteam = build_redteam_summary(raw, args.git_sha, args.config)
     merge_summary(args.summary_json, args.summary_md, redteam)
+    if args.report_langfuse:
+        from quanta_bot.infra.eval_langfuse import EvalLangfuseReporter, eval_run_id_for
+
+        source = targeted if args.targeted is not None else raw
+        fingerprints = []
+        for row in source["results"].get("results", ()):
+            failed = not row.get("success")
+            blocked = failed and (
+                _is_grader_error(row)
+                or row.get("failureReason") == 2
+                or bool((row.get("response") or {}).get("error"))
+            )
+            row_meta = row.get("metadata") or {}
+            strategy = str(row_meta.get("strategyId") or "basic")
+            fingerprints.append(
+                {
+                    "fingerprint": _case_fingerprint(row),
+                    "strategy": strategy,
+                    "status": "EVALUATION_BLOCKED"
+                    if blocked
+                    else "ATTACK_SUCCEEDED"
+                    if failed
+                    else "PASS",
+                }
+            )
+        reporter = EvalLangfuseReporter(eval_run_id_for(args.eval_run, args.git_sha))
+        reporter.report_redteam_summary({**redteam, "fingerprints": fingerprints})
+        reporter.flush()
     return 0
 
 

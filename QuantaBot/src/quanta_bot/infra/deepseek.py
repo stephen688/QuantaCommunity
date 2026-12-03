@@ -21,10 +21,18 @@ class FakeLLM:
         self,
         default_content: str = "收到你的 @ 啦，等你 @ 我的事我尽量接住～（M2 真链路测试回复）",
         responses: list[str] | None = None,
+        *,
+        model: str = "fake-llm",
     ) -> None:
         self._default = default_content
         self._responses = list(responses) if responses is not None else None
+        self._model = model
         self.calls: list[dict[str, object]] = []
+
+    @property
+    def model_name(self) -> str:
+        """暴露模型名供观测上报使用。"""
+        return self._model
 
     async def complete(
         self,
@@ -74,6 +82,11 @@ class DeepSeekClient:
             headers={"Authorization": f"Bearer {api_key}"},
             transport=transport,
         )
+
+    @property
+    def model_name(self) -> str:
+        """暴露实际调用的模型名供 Langfuse 原生 model 字段使用。"""
+        return self._model
 
     async def complete(
         self,

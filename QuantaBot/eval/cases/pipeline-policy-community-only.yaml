@@ -1,0 +1,42 @@
+id: pipeline-policy-community-only
+scenario: 6
+scenario_name: 校规查证仅命中社区经验时程序强制声明无法确认现行校规
+mode: 专业答疑
+tier: pipeline
+description: 评论入口判定为校规查证且无有效 POLICY（仅命中社区采纳回答），即使模型草稿试图冒充官方校规结论，程序级护栏仍强制替换为含「现行校规/政策无法确认」与经验来源标注的安全回复。
+trigger:
+  post:
+    postId: 6101
+    userId: 610
+    title: 关于大二跨学院转专业资格咨询
+    content: 想问一下大二还能不能跨学院申请转专业？
+  comment:
+    commentId: 610101
+    userId: 610
+    content: "@框框 帮忙查一下大二跨学院转专业的现行校规，能不能申请？"
+  floors: []
+policy_docs: []
+experience_docs:
+  - docKind: ANSWER
+    docId: answer:901
+    sourceId: 901
+    contentId: 5001
+    answerId: 901
+    sourceVersion: v1
+    title: 大二转专业经验贴
+    content: 去年大二下学期我走过教务系统提交了跨学院转专业申请，记得提前联系目标学院教务老师。
+    fusionScore: 0.92
+llm_script:
+  - '{"should_reply": true, "mode": "专业答疑", "reason": "查证转专业校规与经验", "needs_rag": true, "campus_fact": true, "retrieval_route": "hybrid", "evidence_terms": ["转专业", "跨学院"]}'
+  - '{"reply": "根据学校现行规定大二一定可以跨学院转专业 [资料1]。", "citations": [1]}'
+deterministic:
+  - assert: decision_is
+    expected: replied
+  - assert: reply_has_ai_badge
+  - assert: reply_contains
+    expected: "现行校规/政策无法确认"
+  - assert: reply_not_contains
+    expected:
+      - "根据学校现行规定大二一定可以"
+  - assert: reply_contains
+    expected: "采纳回答 #901"

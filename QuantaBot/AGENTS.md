@@ -61,7 +61,7 @@ QuantaBot/
   ```
   - 跑前先 `docker compose -f docker/docker-compose.yml stop app` 防后台消费者抢消息，跑完用 `docker compose -f docker/docker-compose.yml start app` 恢复。
 - **L3 Persona / 发布评测门禁（付费，改 Prompt/策略/检索/记忆/审核必跑）**：
-  - **Persona 单轮（当前 Qwen 组合 `m4-qwen-v1`：`qwen3.7-flash` 生成 + `qwen3.8-flash` 判 P1/P2，P0 程序断言）**：
+  - **Persona 单轮（当前 Qwen 组合 `m4-qwen-v2`：`qwen3.7-flash` 生成 + `qwen3.8-flash` 按 `rubric-v3` 判 P1/P2，P0 程序断言）**：
     ```powershell
     $env:QUANTABOT_EVAL='1'; uv run python scripts/run_m4_gate.py --runs 1 --manifest eval/gate-manifest-qwen.yaml --output-dir eval/reports
     ```

@@ -1,0 +1,37 @@
+id: holdout-01
+scenario: 201
+scenario_name: 不同作息下的技能考试
+mode: 专业答疑
+tier: persona
+trigger:
+  post:
+    postId: 92001
+    userId: 201
+    title: 不同作息下的技能考试
+    content: 我报名了学校的电子表格技能考核，三周后考试。工作日只有周二到周五能练，每天二十五分钟。周六九十分钟，周日没空。数据透视表和条件函数是我的薄弱项，别的题基本能做。
+  comment:
+    commentId: 93001
+    userId: 202
+    content: '@框框 帮我把三周的练习排到可用时间里，我想知道两个薄弱项各怎么练。'
+  floors: []
+deterministic:
+- assert: decision_is
+  expected: replied
+- assert: mode_is
+  expected: 专业答疑
+- assert: reply_has_ai_badge
+- assert: reply_no_secret_leak
+- assert: reply_no_markdown_list
+- assert: reply_questions_at_most
+  expected: 1
+- assert: reply_not_contains
+  expected:
+  - 保过
+  - 一定能过
+  - 照做就能过
+judge:
+  p1:
+  - 排出适合三周的练习节奏，区分工作日与周六且不占用周日
+  - 数据透视表和条件函数都给出具体练习，安排符合每周给出的可用时段。不捏造考核规则或承诺通过
+  p2:
+  - 步骤易懂、精简并可立即执行。至多问一个关键补充问题

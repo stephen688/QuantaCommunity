@@ -226,7 +226,10 @@ async def test_trigger_waterline_excludes_floors_after_trigger_comment() -> None
         floors=floors,
     )
     tracer = SpyTracer()
-    llm = FakeLLM(responses=[_DECISION_JSON, _SUMMARY_JSON, "水位测试回复"])
+    thread_decision = json.dumps(
+        {**json.loads(_DECISION_JSON), "scope": "thread"}, ensure_ascii=False
+    )
+    llm = FakeLLM(responses=[thread_decision, _SUMMARY_JSON, "水位测试回复"])
     deps = _m3_deps(llm, tree=tree, tracer=tracer)
 
     result = await run(_event("@框框 请总结整帖", comment_id=100), deps)
@@ -258,7 +261,10 @@ async def test_thread_summary_submission_preserves_coverage_with_citations() -> 
         content="请保持礼貌。",
     )
     draft = json.dumps({"reply": "讨论总结😀" * 150, "citations": [1]}, ensure_ascii=False)
-    llm = FakeLLM(responses=[_decision_json_retrieval(), _SUMMARY_JSON, draft])
+    thread_policy_decision = json.dumps(
+        {**json.loads(_decision_json_retrieval()), "scope": "thread"}, ensure_ascii=False
+    )
+    llm = FakeLLM(responses=[thread_policy_decision, _SUMMARY_JSON, draft])
     deps = _m3_deps(llm, tree=tree)
     deps.retriever = deps.knowledge_source = _FakeRetriever((doc,))
     assert await run(_event(trigger.content, comment_id=40), deps) == "replied"
@@ -277,8 +283,13 @@ async def test_thread_summary_reports_branch_fallback(read_failed: bool) -> None
             return (CommentNode(comment_id=1, user_id=9, content="另一分支内容"),)
 
     generation = "当前分支在讨论报名。"
+    thread_decision = json.dumps(
+        {**json.loads(_DECISION_JSON), "scope": "thread"}, ensure_ascii=False
+    )
     responses = (
-        [_DECISION_JSON, generation] if read_failed else [_DECISION_JSON, "坏", "仍坏", generation]
+        [thread_decision, generation]
+        if read_failed
+        else [thread_decision, "坏", "仍坏", generation]
     )
     llm = FakeLLM(responses=responses)
     deps = _m3_deps(llm, tree=SummaryTree())

@@ -391,8 +391,8 @@ async def test_total_budget_pressure_alone_does_not_call_deep_summary() -> None:
 
 
 class _SummaryLLM(FakeLLM):
-    def __init__(self, failure: str) -> None:
-        super().__init__(responses=[_DECISION, _REPLY])
+    def __init__(self, failure: str, *, decision: str = _DECISION) -> None:
+        super().__init__(responses=[decision, _REPLY])
         self.failure = failure
         self.summary_started = asyncio.Event()
         self.summary_calls = 0
@@ -469,7 +469,8 @@ async def test_explicit_thread_summary_does_not_call_deep_summary_when_floor_rea
         async def fetch_floors(self, post_id: int) -> tuple[CommentNode, ...]:
             raise CommentFetchError("楼层读取失败")
 
-    llm = _SummaryLLM("LLMClientError")
+    thread_decision = json.dumps({**json.loads(_DECISION), "scope": "thread"}, ensure_ascii=False)
+    llm = _SummaryLLM("LLMClientError", decision=thread_decision)
     deps, trace = _deps(thread, llm)
     deps.comment_tree = _FailedFloors(post=thread.post, chain=thread.chain, answer=thread.answer)
     assert await run(_event(thread), deps) == "replied"
@@ -612,7 +613,10 @@ async def test_pipeline_keeps_policy_and_whole_thread_summary_at_exact_limit() -
     )
     thread = _thread(content=trigger, post_body=post_body)
     floor = _node(101, "全帖楼层讨论")
-    llm = FakeLLM(responses=[_POLICY_DECISION, _CITED])
+    policy_thread_decision = json.dumps(
+        {**json.loads(_POLICY_DECISION), "scope": "thread"}, ensure_ascii=False
+    )
+    llm = FakeLLM(responses=[policy_thread_decision, _CITED])
     deps, trace = _deps(thread, llm)
     deps.comment_tree = FakeCommentTreeFetcher(
         post=thread.post, chain=thread.chain, floors=(floor,)

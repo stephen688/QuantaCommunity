@@ -11,6 +11,7 @@
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 
 import httpx
@@ -28,6 +29,7 @@ from quanta_bot.infra.logging_config import (
     shutdown_logging,
 )
 from quanta_bot.infra.settings import Settings
+from quanta_bot.pipeline.ports import RunTracer
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +213,12 @@ async def _lifespan(app: FastAPI):
     logging_runtime = configure_logging(settings)
     runtime: Runtime | None = None
     try:
-        runtime = build_runtime(settings)
+        tracer_factory = getattr(app.state, "tracer_factory", None)
+        runtime = (
+            build_runtime(settings, tracer_factory=tracer_factory)
+            if tracer_factory is not None
+            else build_runtime(settings)
+        )
         runtime.start()
         app.state.runtime = runtime
         yield
@@ -223,11 +230,16 @@ async def _lifespan(app: FastAPI):
             shutdown_logging(logging_runtime)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    tracer_factory: Callable[[Settings, RunTracer], RunTracer] | None = None,
+) -> FastAPI:
     """构建 FastAPI 应用；settings 缺省时读环境配置（uvicorn 入口路径）。"""
     s = settings or Settings()
     app = CorrelatedFastAPI(title="QuantaBot", version=__version__, lifespan=_lifespan)
     app.state.settings = s
+    app.state.tracer_factory = tracer_factory
 
     @app.get("/live")
     async def live() -> dict:
@@ -264,24 +276,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if s.admin_token and not secrets.compare_digest(supplied_token, s.admin_token):
             raise HTTPException(status_code=403, detail="admin_token 不符")
-        if runtime is None or runtime.rag is None:
+        policy_sync = getattr(runtime, "policy_sync", None) if runtime is not None else None
+        if runtime is None or (runtime.rag is None and policy_sync is None):
             raise HTTPException(
                 status_code=503,
                 detail="RAG 摄取未配置（需 qdrant/embedding/main_service）",
             )
-        try:
-            result = await runtime.rag.run_once()
-        except KnowledgeSyncBusy as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:
-            logger.warning("knowledge_sync_manual_failed type=%s error=%s", type(exc).__name__, exc)
-            raise HTTPException(status_code=503, detail="知识同步失败") from exc
-        return {
-            "ingested": result.added + result.updated,
-            "deleted": result.removed,
-            "added": result.added,
-            "updated": result.updated,
-        }
+        payload: dict[str, object] = {}
+        rag_error: HTTPException | None = None
+        policy_error: HTTPException | None = None
+
+        if runtime.rag is not None:
+            try:
+                result = await runtime.rag.run_once()
+                payload.update(
+                    {
+                        "ingested": result.added + result.updated,
+                        "deleted": result.removed,
+                        "added": result.added,
+                        "updated": result.updated,
+                    }
+                )
+            except KnowledgeSyncBusy as exc:
+                rag_error = HTTPException(status_code=409, detail=str(exc))
+            except Exception as exc:
+                logger.warning(
+                    "knowledge_sync_manual_failed type=%s error=%s", type(exc).__name__, exc
+                )
+                rag_error = HTTPException(status_code=503, detail="知识同步失败")
+
+        if policy_sync is not None:
+            try:
+                snapshot = await policy_sync.run_reconcile_once()
+                if runtime.rag is None:
+                    payload.update(
+                        {
+                            "ingested": snapshot.added + snapshot.updated,
+                            "deleted": snapshot.removed,
+                            "added": snapshot.added,
+                            "updated": snapshot.updated,
+                        }
+                    )
+                payload["policy_sync"] = {
+                    "status": "ok",
+                    "generation": snapshot.generation,
+                    "docs": len(snapshot.docs_meta),
+                    "added": snapshot.added,
+                    "updated": snapshot.updated,
+                    "deleted": snapshot.removed,
+                }
+            except Exception as exc:
+                logger.warning(
+                    "policy_sync_manual_failed type=%s error=%s", type(exc).__name__, exc
+                )
+                policy_error = HTTPException(status_code=503, detail="政策对账失败")
+                payload["policy_sync"] = {"status": "failed", "error": type(exc).__name__}
+
+        if rag_error is not None:
+            raise rag_error
+        if runtime.rag is None and policy_sync is not None and policy_error is not None:
+            raise policy_error
+        return payload
 
     return app
 

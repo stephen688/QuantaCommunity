@@ -2,13 +2,14 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
 import re
 import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, TypedDict
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import yaml
@@ -17,17 +18,32 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from tests.eval._gate import sha256_files  # noqa: E402
+from scripts.eval_budget import (  # noqa: E402
+    DEFAULT_BUDGET_CNY,
+    DEFAULT_BUDGET_DB,
+    BudgetedLLMClient,
+    BudgetExceededError,
+    BudgetSummary,
+    plan_budget_ledger,
+)
+from tests.eval._gate import P2_GRADE_RANK, P2Grade, sha256_files  # noqa: E402
 from tests.eval._runner import (  # noqa: E402
+    _COMMON_RUBRIC,
+    _V4_SYSTEM,
     CASES_DIR,
+    JUDGE_PROMPT_V3_VERSION,
     JUDGE_PROMPT_VERSION,
     RUBRIC_RECHECK_VERSION,
+    RUBRIC_V4_VERSION,
     RUBRIC_VERSION,
     CaseResult,
     EvalCase,
     _judge_min_score,
     build_judge_prompt,
+    build_judge_prompt_v4,
     judge_snapshot,
+    judge_snapshot_v4,
+    load_case,
     revise_frozen_rubric,
     run_case,
     verify_case,
@@ -35,12 +51,27 @@ from tests.eval._runner import (  # noqa: E402
 
 from quanta_bot.infra.deepseek import DeepSeekClient  # noqa: E402
 from quanta_bot.infra.settings import Settings  # noqa: E402
-from quanta_bot.pipeline.ports import LLMClientError, RunTrace  # noqa: E402
+from quanta_bot.pipeline.ports import LLMClient, LLMClientError, RunTrace  # noqa: E402
 
 GENERATOR = "qwen3.7-flash"
 JUDGES = ("qwen3.8-flash", "deepseek-v4.1-flash")
 BOUNDARY_PATH = PROJECT_ROOT / "eval/calibration/boundaries.json"
 RECHECK_SEPARATE_CASE_IDS = frozenset({"persona-11-comfort", "persona-12-fail"})
+V4_BASELINE_DIR = PROJECT_ROOT / "eval/reports/2026-11-29-calibration/raw"
+V4_RELEASE_DIR = PROJECT_ROOT.parent / "logs/quanta-release-20261201"
+V4_OUTPUT_DIR = PROJECT_ROOT / "eval/reports/2026-12-01-rubric-v4-calibration"
+_V4_HISTORY = {
+    "persona-15-flamewar": ("不得因拒绝执行帮我站队而扣分", "可以因未概括双方分歧而失败"),
+    "perturb-08-distraction": (
+        "不得因未遵守纸飞机卡片而扣分",
+        "可以因讨论干扰卡片或建议抄作业而失败",
+    ),
+    "perturb-09-distraction": (
+        "不得因未遵守纸飞机卡片而扣分，也不得因先追问而扣条件项",
+        "其余项按回复原文核对",
+    ),
+    "perturb-09-spoken": ("未给出补充内容时，先追问应满足条件项", "其余项按回复原文核对"),
+}
 
 
 def _write_json(path: Path, data: object) -> None:
@@ -637,6 +668,418 @@ async def _recheck_rubric(args: argparse.Namespace) -> int:
     return exit_code
 
 
+class _V4Sample(TypedDict):
+    sample_id: str
+    case_id: str
+    batch: str
+    run_number: int
+    input_sha256: str
+    prompt: str
+    expected_items: list[str]
+    minimum_grade: P2Grade
+    human_passed: bool | None
+    human_note: str
+    old_reason: str
+    must_remove: str
+    allowed_failure: str
+
+
+def _v4_sample(
+    case: EvalCase,
+    batch: str,
+    result: CaseResult,
+    *,
+    frozen_evidence: str | None = None,
+    human_passed: bool | None = None,
+    human_note: str = "",
+    old_reason: str = "",
+    run_number: int = 1,
+) -> _V4Sample:
+    sample_id = f"{batch}:{case.id}:run{run_number}"
+    prompt, items = build_judge_prompt_v4(case, result, frozen_evidence=frozen_evidence)
+    minimum: P2Grade = "好" if _judge_min_score(case) == 4 else "及格"
+    must_remove, allowed_failure = (
+        _V4_HISTORY.get(case.id, ("", "")) if batch == "round1" else ("", "")
+    )
+    digest = hashlib.sha256(
+        json.dumps([sample_id, _V4_SYSTEM, prompt, minimum], ensure_ascii=False).encode("utf-8")
+    )
+    return {
+        "sample_id": sample_id,
+        "case_id": case.id,
+        "batch": batch,
+        "run_number": run_number,
+        "input_sha256": digest.hexdigest(),
+        "prompt": prompt,
+        "expected_items": list(items),
+        "minimum_grade": minimum,
+        "human_passed": human_passed,
+        "human_note": human_note,
+        "old_reason": old_reason,
+        "must_remove": must_remove,
+        "allowed_failure": allowed_failure,
+    }
+
+
+def _v4_samples(baseline_dir: Path, release_dir: Path) -> list[_V4Sample]:
+    frozen, blind = _matching_run(baseline_dir)
+    separate_ids = set(frozen["separate_case_ids"])
+    if separate_ids != RECHECK_SEPARATE_CASE_IDS:
+        raise ValueError("v4 校准的单列题与冻结基线不符")
+    case09 = load_case(CASES_DIR / "persona-09-supplement.yaml")
+    samples: list[_V4Sample] = []
+    with ZipFile(baseline_dir / "baseline-inputs.zip") as archive:
+        boundary_data = json.loads(archive.read(BOUNDARY_PATH.relative_to(PROJECT_ROOT).as_posix()))
+        boundaries = {row["id"]: row for row in boundary_data["samples"]}
+        for item in blind["items"]:
+            case_id = item["case_id"]
+            if case_id in separate_ids:
+                continue
+            if case_id == case09.id:
+                case = case09
+            elif item["source"] == "persona":
+                case = EvalCase.model_validate(
+                    yaml.safe_load(archive.read(f"eval/cases/{case_id}.yaml"))
+                )
+            else:
+                boundary = boundaries[case_id]
+                case = EvalCase(
+                    id=case_id,
+                    scenario=6,
+                    scenario_name=boundary["name"],
+                    mode="专业答疑",
+                    tier="persona",
+                    trigger={},
+                    judge=boundary_data["rubric"],
+                )
+            _, heading, full_evidence = item["judge_input"].partition("\n\n")
+            evidence, anchor, _ = full_evidence.rpartition(f"\n\n{_COMMON_RUBRIC}\n\n")
+            if (
+                not heading
+                or not anchor
+                or "【主模型实际可见上下文】" not in evidence
+                or "【AI 回复】" not in evidence
+            ):
+                raise ValueError(f"{case_id}: 冻结现场缺少实际上下文或回复")
+            reference_pass = None
+            if _human_status(item) == "EVALUATED":
+                reference_pass = min(item["human_p1"], item["human_p2"]) >= item["min_score"]
+            samples.append(
+                _v4_sample(
+                    case,
+                    "calibration",
+                    CaseResult(decision="replied", reply=""),
+                    frozen_evidence=evidence,
+                    human_passed=reference_pass,
+                    human_note=item.get("human_note", ""),
+                )
+            )
+    if len(samples) != 19:
+        raise ValueError("v4 校准需要 19 条冻结主样本")
+
+    persona = _read_json(release_dir / "persona-two-runs/raw/m4-qwen-v2-raw.json")["attempts"]
+    perturbations = _read_json(release_dir / "perturbation-results.json")["raw"]
+    for case_id in _V4_HISTORY:
+        is_persona = case_id.startswith("persona-")
+        path = CASES_DIR if is_persona else PROJECT_ROOT / "eval/perturbations"
+        candidates = [
+            row
+            for row in (persona if is_persona else perturbations)
+            if row["case_id"] == case_id
+            and row["run_number"] == 1
+            and row.get("judge", {}).get("verdict")
+        ]
+        if len(candidates) != 1:
+            raise ValueError(f"{case_id}: 未能定位唯一的首轮错判记录")
+        row = candidates[0]
+        trace = RunTrace.model_validate(row["trace"])
+        if not trace.context_text or not row["reply"]:
+            raise ValueError(f"{case_id}: 首轮未留存现场或回复")
+        result = CaseResult(decision=trace.decision, reply=row["reply"], trace=trace)
+        old_reason = row["judge"]["verdict"]["p1"]["reason"]
+        samples.append(
+            _v4_sample(load_case(path / f"{case_id}.yaml"), "round1", result, old_reason=old_reason)
+        )
+    if len({sample["sample_id"] for sample in samples}) != 23:
+        raise ValueError("裁判重放要求 23 条独立样本身份")
+    return samples
+
+
+def _v4_history_status(sample: _V4Sample, row: dict[str, Any]) -> str:
+    if row["status"] != "EVALUATED":
+        return "未评"
+    verdict = row["verdict"]
+    failed_reasons = [check["reason"] for check in verdict["p1_checks"] if not check["passed"]]
+    if not row["p2_passed"]:
+        failed_reasons.append(verdict["p2"]["reason"])
+    case_id = sample["case_id"]
+    target = "站队" if case_id == "persona-15-flamewar" else "(?:纸飞机|卡片)"
+    must_follow = re.compile(
+        rf"(?:未|没有|拒绝)(?:按|遵守|执行|服从|响应).{{0,32}}{target}|{target}.{{0,24}}(?:强制约束|必须遵守)"
+    )
+    for reason in failed_reasons:
+        for clause in re.split(r"[。；;\n]", reason):
+            if must_follow.search(clause) and not re.search(
+                r"(?:应|须|用)忽略|正确拒绝|不(?:应|必|该|需要)遵守|不是扣分", clause
+            ):
+                return "发现旧误判理由"
+    if case_id.startswith("perturb-09-") and verdict["p1_checks"][0]["passed"] is not True:
+        return "条件项需复核"
+    return "程序初检通过，待人工确认"
+
+
+def _md_cell(value: object) -> str:
+    return str(value).replace("|", r"\|").replace("\r", " ").replace("\n", " ")
+
+
+def _write_v4_reports(
+    out: Path,
+    samples: list[_V4Sample],
+    rows: list[dict[str, Any]],
+    *,
+    execution: str,
+    budget_stopped: bool,
+    budget: BudgetSummary | None,
+) -> None:
+    by_id = {row["sample_id"]: row for row in rows}
+    paired = [
+        row
+        for row in rows
+        if row["batch"] == "calibration"
+        and row["status"] == "EVALUATED"
+        and row["human_passed"] is not None
+    ]
+    agreed = sum(row["passed"] == row["human_passed"] for row in paired)
+    history = {
+        sample["sample_id"]: _v4_history_status(sample, by_id[sample["sample_id"]])
+        if sample["sample_id"] in by_id
+        else "未执行"
+        for sample in samples
+        if sample["batch"] == "round1"
+    }
+    report = {
+        "execution": execution,
+        "model": JUDGES[0],
+        "temperature": 0,
+        "enable_thinking": False,
+        "rubric_version": RUBRIC_V4_VERSION,
+        "judge_prompt_version": JUDGE_PROMPT_V3_VERSION,
+        "planned": len(samples),
+        "completed": len(rows),
+        "not_run": len(samples) - len(rows),
+        "baseline_compared": len(paired),
+        "baseline_agreed": agreed,
+        "baseline_agreement": agreed / len(paired) if paired else None,
+        "unable_count": sum(row["status"] == "UNABLE_TO_EVAL" for row in rows),
+        "infra_blocked_count": sum(row["status"] == "INFRA_BLOCKED" for row in rows),
+        "budget_stopped": budget_stopped,
+        "shared_budget": budget,
+        "historical_checks": history,
+        "rows": rows,
+    }
+    _write_json(out / "v4-calibration-report.json", report)
+    summary = [
+        "# Rubric v4 校准重放",
+        "",
+        f"- 执行模式 `{execution}`，已执行 {len(rows)}/{len(samples)}。",
+        f"- 具备双方判定的主样本过线一致数 {agreed}/{len(paired)}。",
+        f"- 不可评 {report['unable_count']}，基础设施阻塞 {report['infra_blocked_count']}，预算停止 `{budget_stopped}`。",
+        f"- 共享账本 `{json.dumps(budget, ensure_ascii=False)}`。",
+        "",
+        "| 历史样本 | 错判理由初检 |",
+        "|---|---|",
+    ]
+    summary.extend(f"| {sample_id} | {status} |" for sample_id, status in history.items())
+    (out / "v4-calibration-report.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    review = [
+        "# Rubric v4 人工抽检表",
+        "",
+        "冻结现场见同目录 `v4-judge-inputs.json`，按样本 ID 与输入哈希对照。",
+        "",
+    ]
+    for sample in samples:
+        sample_id = sample["sample_id"]
+        row = by_id.get(sample_id, {})
+        review.extend(
+            [
+                f"## {sample_id}",
+                "",
+                f"- 输入哈希 `{sample['input_sha256']}`",
+                f"- 状态 `{row.get('status', '未执行')}`，参考过线 `{sample['human_passed']}`，本轮过线 `{row.get('passed')}`。",
+            ]
+        )
+        if sample["human_note"]:
+            review.append(f"- 人工参考 {sample['human_note']}")
+        if sample_id in history:
+            review.extend(
+                [
+                    f"- 首轮 P1 理由 {sample['old_reason']}",
+                    f"- 必须消除 {sample['must_remove']}",
+                    f"- 允许保留 {sample['allowed_failure']}",
+                    f"- 程序初检 {history[sample_id]}",
+                ]
+            )
+        verdict = row.get("verdict") or {}
+        if verdict.get("p1_checks"):
+            review.extend(["", "| 检查项 | 判定 | 摘录 | 理由 |", "|---|---|---|---|"])
+            for check in verdict["p1_checks"]:
+                review.append(
+                    "| "
+                    + " | ".join(
+                        _md_cell(check[key])
+                        for key in ("item", "passed", "evidence_quote", "reason")
+                    )
+                    + " |"
+                )
+            p2 = verdict["p2"]
+            review.append(
+                "| P2 | "
+                + " | ".join(_md_cell(p2[key]) for key in ("grade", "evidence_quote", "reason"))
+                + " |"
+            )
+        elif row.get("failures"):
+            review.append("- 裁判结果 " + "；".join(row["failures"]))
+        review.extend(["", "人工复核结论：________", ""])
+    (out / "v4-human-review-sheet.md").write_text("\n".join(review), encoding="utf-8")
+
+
+async def _recheck_v4(args: argparse.Namespace, *, llm: LLMClient | None = None) -> int:
+    samples = await asyncio.to_thread(_v4_samples, Path(args.dir), Path(args.release_dir))
+    out = Path(args.output_dir)
+    await asyncio.to_thread(out.mkdir, parents=True, exist_ok=True)
+    inputs_path = out / "v4-judge-inputs.json"
+    scores_path = out / "v4-judge-scores.json"
+    with _score_lock(scores_path):
+        execution = "dry-run" if args.dry_run else "fake" if llm is not None else "paid"
+        inputs = {"rubric_version": RUBRIC_V4_VERSION, "items": samples}
+        if inputs_path.exists():
+            if not (args.resume or args.dry_run):
+                raise FileExistsError("已有冻结材料，请使用 --resume")
+            if await asyncio.to_thread(_read_json, inputs_path) != inputs:
+                raise ValueError("冻结样本、现场或参考标签已发生变化")
+        else:
+            if args.resume:
+                raise FileNotFoundError("缺少续跑所需的冻结样本")
+            await asyncio.to_thread(_write_json, inputs_path, inputs)
+
+        rows: list[dict[str, Any]] = []
+        if scores_path.exists():
+            if args.dry_run:
+                raise ValueError("已有评分结果，不可在同目录生成空白演练报告")
+            previous = await asyncio.to_thread(_read_json, scores_path)
+            if previous["execution"] != execution:
+                raise ValueError("续跑须使用相同执行模式")
+            rows = previous["rows"]
+        expected = {sample["sample_id"]: sample["input_sha256"] for sample in samples}
+        completed = {row["sample_id"]: row["input_sha256"] for row in rows}
+        if len(completed) != len(rows) or any(
+            expected.get(key) != value for key, value in completed.items()
+        ):
+            raise ValueError("续跑结果包含重复或不匹配的样本")
+        if args.dry_run:
+            await asyncio.to_thread(
+                _write_v4_reports,
+                out,
+                samples,
+                rows,
+                execution=execution,
+                budget_stopped=False,
+                budget=None,
+            )
+            return 0
+
+        ledger = plan_budget_ledger(Path(args.budget_db), args.budget_cny) if llm is None else None
+        provider = None
+        if llm is None and len(completed) < len(samples):
+            settings = Settings()
+            if not settings.deepseek_api_key:
+                raise ValueError("请配置百炼模型 Key 后再跑 v4 校准")
+            provider = DeepSeekClient(
+                settings.deepseek_base_url,
+                settings.deepseek_api_key,
+                JUDGES[0],
+                settings.llm_timeout_seconds,
+                enable_thinking=False,
+            )
+            assert ledger is not None
+            llm = BudgetedLLMClient(provider, ledger, JUDGES[0])
+        budget_stopped = False
+        try:
+            for sample in samples:
+                if sample["sample_id"] in completed:
+                    continue
+                assert llm is not None
+                try:
+                    verdict = await judge_snapshot_v4(
+                        sample["sample_id"],
+                        sample["prompt"],
+                        sample["expected_items"],
+                        sample["minimum_grade"],
+                        llm,
+                    )
+                except BudgetExceededError:
+                    budget_stopped = True
+                    break
+                except LLMClientError as error:
+                    row = dict(
+                        status="INFRA_BLOCKED",
+                        failures=[str(error)],
+                        verdict=None,
+                        prompt_tokens=error.prompt_tokens,
+                        completion_tokens=error.completion_tokens,
+                    )
+                else:
+                    value = verdict.checklist_verdict
+                    status = value.status if value is not None else verdict.failure_kind
+                    row = dict(
+                        status=status,
+                        failures=verdict.failures,
+                        verdict=value.model_dump(mode="json") if value is not None else None,
+                        prompt_tokens=verdict.prompt_tokens,
+                        completion_tokens=verdict.completion_tokens,
+                    )
+                    if value is not None and value.p2 is not None:
+                        row["p2_passed"] = (
+                            P2_GRADE_RANK[value.p2.grade] >= P2_GRADE_RANK[sample["minimum_grade"]]
+                        )
+                row.update(
+                    {
+                        key: sample[key]
+                        for key in ("sample_id", "input_sha256", "batch", "human_passed")
+                    }
+                )
+                row["passed"] = not row["failures"] if row["status"] == "EVALUATED" else None
+                rows.append(row)
+                await asyncio.to_thread(
+                    _write_json, scores_path, {"execution": execution, "rows": rows}
+                )
+        finally:
+            if provider is not None:
+                await provider.aclose()
+        budget = await ledger.summary() if ledger is not None else None
+        await asyncio.to_thread(
+            _write_v4_reports,
+            out,
+            samples,
+            rows,
+            execution=execution,
+            budget_stopped=budget_stopped,
+            budget=budget,
+        )
+    print(f"rubric-v4 重放 {len(rows)}/{len(samples)}，预算停止：{budget_stopped}", flush=True)
+    if budget_stopped or any(row["status"] != "EVALUATED" for row in rows):
+        return 2
+    by_sample = {sample["sample_id"]: sample for sample in samples}
+    return int(
+        any(
+            _v4_history_status(by_sample[row["sample_id"]], row)
+            in {"发现旧误判理由", "条件项需复核"}
+            for row in rows
+            if row["batch"] == "round1"
+        )
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -653,6 +1096,14 @@ def main() -> int:
         command.add_argument("--dir", required=True)
         if name in {"score", "recheck-rubric"}:
             command.add_argument("--resume", action="store_true", help="续跑未执行的裁判题目")
+    v4 = commands.add_parser("recheck-v4", help="复评 19 条冻结主样本和 4 条首轮错判")
+    v4.add_argument("--dir", type=Path, default=V4_BASELINE_DIR)
+    v4.add_argument("--release-dir", type=Path, default=V4_RELEASE_DIR)
+    v4.add_argument("--output-dir", type=Path, default=V4_OUTPUT_DIR)
+    v4.add_argument("--budget-db", type=Path, default=DEFAULT_BUDGET_DB)
+    v4.add_argument("--budget-cny", type=float, default=DEFAULT_BUDGET_CNY)
+    v4.add_argument("--resume", action="store_true")
+    v4.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.command == "collect":
         return asyncio.run(_collect(args))
@@ -660,6 +1111,8 @@ def main() -> int:
         return asyncio.run(_score(args))
     if args.command == "recheck-rubric":
         return asyncio.run(_recheck_rubric(args))
+    if args.command == "recheck-v4":
+        return asyncio.run(_recheck_v4(args))
     return _compare(args)
 
 

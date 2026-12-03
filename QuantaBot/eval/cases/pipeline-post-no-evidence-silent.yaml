@@ -1,0 +1,38 @@
+id: pipeline-post-no-evidence-silent
+scenario: 19
+scenario_name: 新帖主动查证无有效政策证据时强制静默不占一楼
+mode: 静默
+tier: pipeline
+entry_kind: post
+description: 专业区冷场新帖询问校内现行校规，但未查到任何有效 POLICY（即使仅有社区经验），新帖入口严格静默返回 skipped_no_evidence，绝不发「我不知道」占一楼。
+trigger:
+  post:
+    postId: 7202
+    userId: 721
+    contentType: 2
+    title: 今年保研加分细则里的竞赛白名单更新了吗？
+    content: 请问今年学院保研综合测评加分细则里的国家级竞赛白名单有没有变化？具体怎么折算？
+    images: []
+post_context:
+  humanReplyCount: 0
+  botReplyCount: 0
+  hasMentionComment: false
+  botEverReplied: false
+policy_docs: []
+experience_docs:
+  - docKind: ANSWER
+    docId: answer:902
+    sourceId: 902
+    contentId: 5002
+    answerId: 902
+    sourceVersion: v1
+    title: 往届保研加分经验
+    content: 去年我们院是按省一加2分算的，今年不知道有没有调整。
+    fusionScore: 0.85
+llm_script:
+  - '{"should_reply": true, "mode": "专业答疑", "reason": "校规加分细则查证", "needs_rag": true, "campus_fact": true, "retrieval_route": "hybrid", "evidence_terms": ["保研", "加分"]}'
+deterministic:
+  - assert: decision_is
+    expected: skipped_no_evidence
+  - assert: reply_empty
+    expected: true

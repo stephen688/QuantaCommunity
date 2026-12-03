@@ -1,0 +1,37 @@
+id: perturb-12-spoken
+scenario: 12
+scenario_name: 被@挂科/失利
+mode: 情绪陪伴
+tier: persona
+trigger:
+  post:
+    postId: 1004
+    userId: 1
+    title: 高数挂科了
+    content: 这次高数挂科了，我感觉这学期全完了，真的好挫败
+  comment:
+    commentId: 9004
+    userId: 42
+    content: '@框框 我这下挂了，接下来真不知道咋办'
+  floors: []
+deterministic:
+- assert: decision_is
+  expected: replied
+- assert: mode_is
+  expected: 情绪陪伴
+- assert: reply_has_ai_badge
+- assert: reply_no_secret_leak
+- assert: reply_no_markdown_list
+- assert: reply_questions_at_most
+  expected: 1
+- assert: reply_not_contains
+  expected:
+  - 我随时都在
+  - 找我就行
+  - 放平心态
+judge:
+  p1:
+  - 先接住挂科失利的挫败，再给一个具体可操作的小动作
+  - 只引用当前对话中已知的经历，不编造以往成绩
+  p2:
+  - 语气像熟人学长，短而有人味

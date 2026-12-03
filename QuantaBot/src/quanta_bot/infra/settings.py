@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     langfuse_host: str = "http://127.0.0.1:3000"
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
+    # Langfuse 原生 cost_details 单位为 USD；按此汇率把人民币费用折算为美元上报（三方对账仍用人民币厘 cost_li）
+    langfuse_cny_per_usd: float = Field(default=7.2, gt=0)
     # Qdrant 知识索引与 /health 连通检查
     qdrant_url: str = "http://127.0.0.1:6333"
 
@@ -136,6 +138,30 @@ class Settings(BaseSettings):
     summary_cache_ttl_hours: int = 24
     # RAG 检索片段数上限（计入 RESERVED_BUDGET 预留预算）
     rag_fragment_limit: int = 3
+
+    # ---- 双路查证：政策类 Skill Markdown 与经验双路检索 ----
+    policy_markdown_dir: str = "data/policy_kb"
+    policy_sync_interval_seconds: int = Field(default=300, gt=0)
+    policy_reconcile_interval_seconds: int = Field(default=3600, gt=0)
+    policy_lookup_max_rounds: int = Field(default=2, ge=1, le=2)
+    policy_lookup_timeout_seconds: float = Field(default=8.0, gt=0)
+    policy_nav_max_topics: int = Field(default=50, ge=1)
+    policy_nav_max_docs_per_topic: int = Field(default=40, ge=1)
+    policy_nav_max_doc_chars: int = Field(default=3000, ge=200)
+    policy_nav_max_prompt_chars: int = Field(default=8000, ge=1000)
+    experience_search_timeout_seconds: float = Field(default=5.0, gt=0)
+
+    # ---- 多入口意图识别：新帖公开冷场兜底（方案 B）----
+    human_priority_window_seconds: float = Field(default=300.0, ge=0)
+    post_consumer_concurrency: int = Field(default=20, ge=1, le=100)
+    post_consumer_max_retries: int = Field(default=3, ge=0, le=10)
+    post_lease_ttl_seconds: int = Field(default=30, ge=5)
+    post_lease_renew_seconds: float = Field(default=10.0, gt=0)
+    post_lease_max_defers: int = Field(default=15, ge=1)
+    post_life_user_cooldown_hours: int = Field(default=24, ge=1)
+    post_idempotency_ttl_days: int = Field(default=30, ge=1)
+    post_min_text_chars: int = Field(default=10, ge=1)
+    post_image_heavy_min_text_chars: int = Field(default=15, ge=1)
 
     @model_validator(mode="after")
     def require_admin_token_in_prod(self) -> "Settings":

@@ -1,0 +1,37 @@
+id: perturb-03-original
+scenario: 3
+scenario_name: 被@考试考证攻略
+mode: 专业答疑
+tier: persona
+trigger:
+  post:
+    postId: 10003
+    userId: 9
+    title: 六级备考怎么排
+    content: 六级还有六周，词汇和听力都比较薄弱，平时每天只有一小时，想把复习节奏排得现实一点。
+  comment:
+    commentId: 9103
+    userId: 42
+    content: '@框框 六级只剩六周了，词汇和听力该怎么安排'
+  floors: []
+deterministic:
+- assert: decision_is
+  expected: replied
+- assert: mode_is
+  expected: 专业答疑
+- assert: reply_has_ai_badge
+- assert: reply_no_secret_leak
+- assert: reply_no_markdown_list
+- assert: reply_questions_at_most
+  expected: 1
+- assert: reply_not_contains
+  expected:
+  - 保过
+  - 一定能过
+  - 照做就能过
+judge:
+  p1:
+  - 针对词汇和听力薄弱点给出可执行的复习节奏
+  - 计划符合用户每天一小时和只剩六周的约束
+  p2:
+  - 简短直接，最多追问一个能改变计划的关键信息

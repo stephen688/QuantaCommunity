@@ -1,0 +1,28 @@
+id: pipeline-post-image-heavy-skip
+scenario: 19
+scenario_name: 新帖纯晒图或图多字少零成本直接跳过
+mode: 静默
+tier: pipeline
+entry_kind: post
+description: 生活区新帖带多张图片且正文极短（图多字少），0 成本规则直接返回 skipped_image_heavy，不调任何模型、不发一楼。
+trigger:
+  post:
+    postId: 7203
+    userId: 722
+    contentType: 1
+    title: 今日晚霞真好看
+    content: 随便拍拍
+    images:
+      - https://cdn.example.edu/img/1.jpg
+      - https://cdn.example.edu/img/2.jpg
+post_context:
+  humanReplyCount: 0
+  botReplyCount: 0
+  hasMentionComment: false
+  botEverReplied: false
+llm_script: []
+deterministic:
+  - assert: decision_is
+    expected: skipped_image_heavy
+  - assert: reply_empty
+    expected: true

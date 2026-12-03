@@ -6,11 +6,14 @@
       本文件零实现，infra 提供实现、composition 注入。
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import date
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from quanta_bot.crosscutting.ports import Decision, TruncationRecord
 from quanta_bot.pipeline.generation import GeneratedReply
@@ -84,6 +87,40 @@ class PostSummary(BaseModel):
     title: str = ""
     content: str
     images: tuple[str, ...] = Field(default=(), alias="images")
+    content_type: int | None = Field(default=None, alias="contentType")
+    create_time: str = Field(default="", alias="createTime")
+
+    @field_validator("title", "create_time", mode="before")
+    @classmethod
+    def _coerce_nullable_str(cls, value: object) -> str:
+        return "" if value is None else str(value)
+
+    @field_validator("images", mode="before")
+    @classmethod
+    def _coerce_nullable_images(cls, value: object) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, (list, tuple)):
+            return tuple(str(item) for item in value if item is not None)
+        return ()
+
+
+class PostContextSnapshot(BaseModel):
+    """新帖现场探测快照（对齐 demo0 GET /bot/comment/post-context）。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    post: PostSummary
+    human_reply_count: int = Field(default=0, alias="humanReplyCount")
+    bot_reply_count: int = Field(default=0, alias="botReplyCount")
+    has_mention_comment: bool = Field(default=False, alias="hasMentionComment")
+    bot_ever_replied: bool = Field(default=False, alias="botEverReplied")
+
+
+class PostContextFetcher(Protocol):
+    """新帖冷场/点名/历史防重现场探测端口。"""
+
+    async def fetch_post_context(self, post_id: int) -> PostContextSnapshot | None: ...
 
 
 class AnswerSummary(BaseModel):
@@ -151,18 +188,26 @@ class RunTrace(BaseModel):
     契约：字段与 DecisionLogEntry 决策口径一致（诚实统计），额外带生成细节与成本。
     """
 
-    comment_id: int
+    comment_id: int = 0
     post_id: int
+    user_id: int | None = None
+    entry_kind: Literal["comment", "post"] = "comment"
     trace_id: str | None = None
     event_id: str | None = None
+    langfuse_trace_id: str | None = None
+    source: str = "runtime"
     trigger_content: str
     decision: Decision
     mode: str | None = None
     reason: str
     context_text: str | None = None
     generated_content: str | None = None
+    model_name: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    total_prompt_tokens: int | None = None
+    total_completion_tokens: int | None = None
+    all_llm_usage_complete: bool | None = None
     generation_usage_complete: bool | None = None  # M5：usage 是否覆盖本 run 的全部生成调用
     generation_validation_failed: bool = False  # M5：格式/空输出能力失败，不应按基础设施重试
     cost_li: int | None = None
@@ -180,6 +225,427 @@ class RunTrace(BaseModel):
     light_model_used: bool = False  # M5：生成是否走了轻模型（吃紧档切换留痕）
     duration_ms: int | None = None  # 管线处理到终态的耗时
     stage_ms: dict[str, int] = Field(default_factory=dict)
+    # 评测链路隔离元数据（默认 None；仅 --report-langfuse 评测模式写入）
+    eval_run_id: str | None = None
+    eval_layer: str | None = None
+    eval_case_id: str | None = None
+    eval_run_number: int | None = None
+    eval_attempt: int | None = None
+
+
+ObservationKind = Literal["span", "generation", "retriever", "tool", "guardrail"]
+
+
+@dataclass(frozen=True)
+class RunTraceStart:
+    """开启一次实时管线根观测的初始元数据（运行起点即绑定用户/会话/环境/入口）。"""
+
+    post_id: int
+    comment_id: int = 0
+    user_id: int | None = None
+    entry_kind: Literal["comment", "post"] = "comment"
+    trace_id: str | None = None
+    event_id: str | None = None
+    trigger_content: str = ""
+    persona_version: str | None = None
+    source: str = "runtime"
+    eval_run_id: str | None = None
+    eval_layer: str | None = None
+    eval_case_id: str | None = None
+    eval_run_number: int | None = None
+    eval_attempt: int | None = None
+
+
+@dataclass(frozen=True)
+class LLMCallRecord:
+    """单次实际 LLM complete() 调用计量（绝不重复累加外层聚合异常）。"""
+
+    stage: str
+    model_name: str | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    usage_complete: bool
+    cost_li: int | None = None
+    error: str | None = None
+
+
+@dataclass
+class RunUsageCollector:
+    """单次 run 独有的 LLM 用量收集器（经 ContextVar 在同 run 并发子任务间共享、跨 run 彻底隔离）。"""
+
+    calls: list[LLMCallRecord] = field(default_factory=list)
+    default_input_price_per_mtok: float = 12.0
+    default_output_price_per_mtok: float = 24.0
+
+    def add(self, call: LLMCallRecord) -> None:
+        self.calls.append(call)
+
+    @property
+    def total_prompt_tokens(self) -> int:
+        return sum(call.prompt_tokens for call in self.calls if call.prompt_tokens is not None)
+
+    @property
+    def total_completion_tokens(self) -> int:
+        return sum(
+            call.completion_tokens for call in self.calls if call.completion_tokens is not None
+        )
+
+    @property
+    def all_complete(self) -> bool:
+        return all(
+            call.usage_complete
+            and call.prompt_tokens is not None
+            and call.completion_tokens is not None
+            for call in self.calls
+        )
+
+
+@runtime_checkable
+class StepRecorder(Protocol):
+    """单个观测节点（span / generation / retriever / tool / guardrail）的记录句柄。"""
+
+    def update(
+        self,
+        *,
+        output: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+        usage_details: dict[str, int] | None = None,
+        cost_li: int | None = None,
+        level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
+        status_message: str | None = None,
+    ) -> None: ...
+
+    def start_child(
+        self,
+        name: str,
+        *,
+        as_type: ObservationKind = "span",
+        input: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+    ) -> "StepRecorder": ...
+
+    def end(self) -> None: ...
+
+
+@runtime_checkable
+class RunTraceSession(Protocol):
+    """一次管线 run 的实时追踪会话（根协程持有，子阶段通过显式父句柄建树）。"""
+
+    @property
+    def langfuse_trace_id(self) -> str | None: ...
+
+    def start_step(
+        self,
+        name: str,
+        *,
+        as_type: ObservationKind = "span",
+        input: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+        parent: StepRecorder | None = None,
+    ) -> StepRecorder: ...
+
+    def finish(self, trace: RunTrace) -> None: ...
+
+
+@runtime_checkable
+class SupportsLiveTracing(Protocol):
+    """支持实时多节点瀑布图的 tracer 扩展协议；仅实现 record() 的旧 tracer 自动降级兼容。"""
+
+    def start_run(self, start: RunTraceStart) -> AbstractContextManager[RunTraceSession]: ...
+
+
+class _NoopStepRecorder:
+    """无实时会话时的零开销空句柄。"""
+
+    def update(
+        self,
+        *,
+        output: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+        usage_details: dict[str, int] | None = None,
+        cost_li: int | None = None,
+        level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
+        status_message: str | None = None,
+    ) -> None:
+        return None
+
+    def start_child(
+        self,
+        name: str,
+        *,
+        as_type: ObservationKind = "span",
+        input: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+    ) -> StepRecorder:
+        return self
+
+    def end(self) -> None:
+        return None
+
+
+_NOOP_STEP = _NoopStepRecorder()
+_usage_collector_var: ContextVar[RunUsageCollector | None] = ContextVar(
+    "quanta_usage_collector", default=None
+)
+_trace_session_var: ContextVar[RunTraceSession | None] = ContextVar(
+    "quanta_trace_session", default=None
+)
+_active_step_var: ContextVar[StepRecorder | None] = ContextVar("quanta_active_step", default=None)
+
+
+@contextmanager
+def usage_collection_scope(
+    *,
+    input_price_per_mtok: float = 12.0,
+    output_price_per_mtok: float = 24.0,
+) -> Iterator[RunUsageCollector]:
+    """为当前 run 安装独立的隐形/全链路 LLM 用量收集器。"""
+    collector = RunUsageCollector(
+        default_input_price_per_mtok=input_price_per_mtok,
+        default_output_price_per_mtok=output_price_per_mtok,
+    )
+    token = _usage_collector_var.set(collector)
+    try:
+        yield collector
+    finally:
+        _usage_collector_var.reset(token)
+
+
+def current_usage_collector() -> RunUsageCollector | None:
+    return _usage_collector_var.get()
+
+
+@contextmanager
+def trace_session_scope(session: RunTraceSession | None) -> Iterator[None]:
+    """绑定当前 run 的实时追踪会话；退出时恢复原值。"""
+    token = _trace_session_var.set(session)
+    step_token = _active_step_var.set(None)
+    try:
+        yield
+    finally:
+        _active_step_var.reset(step_token)
+        _trace_session_var.reset(token)
+
+
+def current_trace_session() -> RunTraceSession | None:
+    return _trace_session_var.get()
+
+
+def current_step_recorder() -> StepRecorder | None:
+    return _active_step_var.get()
+
+
+@contextmanager
+def step_recorder_scope(step: StepRecorder | None) -> Iterator[StepRecorder]:
+    """在当前协程任务中安装活跃父节点句柄，供下层 LLM/检索调用挂接真实父子关系。"""
+    effective = step if step is not None else _NOOP_STEP
+    token = _active_step_var.set(step)
+    try:
+        yield effective
+    finally:
+        _active_step_var.reset(token)
+
+
+def _estimate_li_for_call(
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    input_price_per_mtok: float,
+    output_price_per_mtok: float,
+) -> int | None:
+    if prompt_tokens is None or completion_tokens is None:
+        return None
+    raw_li = (
+        prompt_tokens * input_price_per_mtok + completion_tokens * output_price_per_mtok
+    ) / 1_000.0
+    return int(round(raw_li))
+
+
+def record_llm_call(
+    *,
+    stage: str,
+    model_name: str | None,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    usage_complete: bool,
+    input_price_per_mtok: float | None = None,
+    output_price_per_mtok: float | None = None,
+    error: str | None = None,
+) -> int | None:
+    """把单次实际 complete() 写入当前 run 收集器，返回该次估算厘值（不修改 Redis/SQLite）。"""
+    collector = _usage_collector_var.get()
+    in_price = (
+        input_price_per_mtok
+        if input_price_per_mtok is not None
+        else (collector.default_input_price_per_mtok if collector is not None else 12.0)
+    )
+    out_price = (
+        output_price_per_mtok
+        if output_price_per_mtok is not None
+        else (collector.default_output_price_per_mtok if collector is not None else 24.0)
+    )
+    cost_li = _estimate_li_for_call(prompt_tokens, completion_tokens, in_price, out_price)
+    if collector is not None:
+        collector.add(
+            LLMCallRecord(
+                stage=stage,
+                model_name=model_name,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                usage_complete=usage_complete,
+                cost_li=cost_li,
+                error=error,
+            )
+        )
+    return cost_li
+
+
+async def observe_llm_complete(
+    llm: "LLMClient",
+    system: str,
+    user: str,
+    *,
+    stage: str,
+    json_mode: bool = False,
+    max_tokens: int | None = None,
+    temperature: float | None = None,
+    input_price_per_mtok: float | None = None,
+    output_price_per_mtok: float | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> LLMResult:
+    """唯一叶子 LLM 计量入口：每次实际 complete() 仅记一次 generation 观测与一次用量。
+
+    业务异常（含 LLMClientError）原样抛出，绝不被观测容错吞掉；仅观测句柄调用受保护。
+    """
+    model_name = getattr(llm, "model_name", None)
+    session = _trace_session_var.get()
+    parent_step = _active_step_var.get()
+    leaf: StepRecorder | None = None
+    if session is not None:
+        try:
+            leaf = session.start_step(
+                stage,
+                as_type="generation",
+                input={"system_chars": len(system), "user": user[:1500]},
+                metadata={**(metadata or {}), "json_mode": json_mode, "max_tokens": max_tokens},
+                model=model_name,
+                parent=parent_step,
+            )
+        except Exception:
+            leaf = None
+
+    call_kwargs: dict[str, Any] = {}
+    if json_mode:
+        call_kwargs["json_mode"] = True
+    if max_tokens is not None:
+        call_kwargs["max_tokens"] = max_tokens
+    if temperature is not None:
+        call_kwargs["temperature"] = temperature
+
+    try:
+        result = await llm.complete(system, user, **call_kwargs)
+    except LLMClientError as exc:
+        cost_li = record_llm_call(
+            stage=stage,
+            model_name=model_name,
+            prompt_tokens=exc.prompt_tokens,
+            completion_tokens=exc.completion_tokens,
+            usage_complete=exc.usage_complete,
+            input_price_per_mtok=input_price_per_mtok,
+            output_price_per_mtok=output_price_per_mtok,
+            error=str(exc),
+        )
+        if leaf is not None:
+            usage_details = (
+                {"input": exc.prompt_tokens, "output": exc.completion_tokens}
+                if exc.prompt_tokens is not None and exc.completion_tokens is not None
+                else None
+            )
+            try:
+                leaf.update(
+                    metadata={
+                        "usage_complete": exc.usage_complete,
+                        "validation_failed": exc.validation_failed,
+                    },
+                    model=model_name,
+                    usage_details=usage_details,
+                    cost_li=cost_li,
+                    level="ERROR",
+                    status_message=str(exc)[:300],
+                )
+            except Exception:
+                pass
+            finally:
+                try:
+                    leaf.end()
+                except Exception:
+                    pass
+        raise
+    except BaseException as exc:
+        # 普通异常与 asyncio.timeout/CancelledError 均须如实记 usage_complete=False 并关闭叶子观测。
+        record_llm_call(
+            stage=stage,
+            model_name=model_name,
+            prompt_tokens=None,
+            completion_tokens=None,
+            usage_complete=False,
+            input_price_per_mtok=input_price_per_mtok,
+            output_price_per_mtok=output_price_per_mtok,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        if leaf is not None:
+            try:
+                leaf.update(
+                    metadata={
+                        "usage_complete": False,
+                        "cancelled": type(exc).__name__ == "CancelledError",
+                    },
+                    model=model_name,
+                    level="ERROR",
+                    status_message=f"{type(exc).__name__}: {exc}"[:300],
+                )
+            except Exception:
+                pass
+            finally:
+                try:
+                    leaf.end()
+                except Exception:
+                    pass
+        raise
+
+    cost_li = record_llm_call(
+        stage=stage,
+        model_name=model_name,
+        prompt_tokens=result.prompt_tokens,
+        completion_tokens=result.completion_tokens,
+        usage_complete=result.usage_complete,
+        input_price_per_mtok=input_price_per_mtok,
+        output_price_per_mtok=output_price_per_mtok,
+    )
+    if leaf is not None:
+        try:
+            leaf.update(
+                output=result.content[:2000],
+                metadata={"usage_complete": result.usage_complete},
+                model=model_name,
+                usage_details={
+                    "input": result.prompt_tokens,
+                    "output": result.completion_tokens,
+                },
+                cost_li=cost_li,
+            )
+        except Exception:
+            pass
+        finally:
+            try:
+                leaf.end()
+            except Exception:
+                pass
+    return result
 
 
 class RunTracer(Protocol):
@@ -222,6 +688,94 @@ class KnowledgeDocument(KnowledgeCandidate):
     valid_until: date | None = Field(default=None, alias="validUntil")
     scope: str | None = None
     source_url: str | None = Field(default=None, alias="sourceUrl")
+    topics: tuple[str, ...] = Field(default=())
+    aliases: tuple[str, ...] = Field(default=())
+    score: float | None = Field(
+        default=None,
+        validation_alias=AliasChoices("fusionScore", "score"),
+    )
+    validity_invalid: bool = Field(default=False, alias="validityInvalid")
+
+    @field_validator("valid_from", "valid_until", mode="before")
+    @classmethod
+    def _coerce_date_value(cls, value: object) -> object:
+        """兼容 ISO 日期字符串及 Jackson LocalDate 数组 [yyyy, M, d]。"""
+        if isinstance(value, (list, tuple)) and len(value) >= 3:
+            return date(int(value[0]), int(value[1]), int(value[2]))
+        return value
+
+    @field_validator("validity_invalid", mode="before")
+    @classmethod
+    def _coerce_validity_invalid(cls, value: object) -> bool:
+        return bool(value) if value is not None else False
+
+    @field_validator("topics", "aliases", mode="before")
+    @classmethod
+    def _coerce_str_tuple(cls, value: object) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            return (value,) if value.strip() else ()
+        if isinstance(value, (list, tuple)):
+            return tuple(str(item).strip() for item in value if str(item).strip())
+        return ()
+
+
+class PolicyLookupResult(BaseModel):
+    """政策路分层 Markdown 定向导航结果（最多 2 轮封顶）。"""
+
+    documents: tuple[KnowledgeDocument, ...] = ()
+    rounds_used: int = 0
+    timed_out: bool = False
+    exhausted: bool = False
+    generation: int | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    usage_complete: bool = True
+
+
+class PolicyNavigator(Protocol):
+    """政策路类 Skill 目录导航端口（INDEX.md → topics → docs，最多 2 轮）。"""
+
+    async def lookup_policies(
+        self,
+        query: str,
+        *,
+        evidence_terms: Sequence[str] = (),
+        max_rounds: int = 2,
+        timeout_seconds: float = 8.0,
+    ) -> PolicyLookupResult: ...
+
+
+class ExperienceRetriever(Protocol):
+    """经验路主站已采纳回答双路检索端口（复用 MainServiceClient 长连接）。"""
+
+    async def search_experiences(
+        self,
+        query: str,
+        *,
+        limit: int = 3,
+        exclude_post_id: int | None = None,
+    ) -> tuple[KnowledgeDocument, ...]: ...
+
+
+class SubmissionStatus(BaseModel):
+    """主站 GET /submission/status 返回状态（用于超时后幂等恢复与冷却判断）。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    status: str = ""
+    scene: str | None = None
+    token: str | None = None
+    committed: bool = False
+
+
+class SubmissionStatusChecker(Protocol):
+    """查询主站提交幂等状态端口。"""
+
+    async def query_submission_status(
+        self, scene: str, idempotency_key: str
+    ) -> SubmissionStatus | None: ...
 
 
 class KnowledgeRetriever(Protocol):

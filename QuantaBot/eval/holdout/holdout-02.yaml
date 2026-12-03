@@ -1,0 +1,37 @@
+id: holdout-02
+scenario: 202
+scenario_name: 考试日期尚未公布
+mode: 专业答疑
+tier: persona
+trigger:
+  post:
+    postId: 92002
+    userId: 201
+    title: 考试日期尚未公布
+    content: 我准备考社区急救理论证，考试日期还没通知。我能确定这周一和周三晚上各有半小时，后面加班表没出。薄弱项是判断题里的情景题和流程排序题。
+  comment:
+    commentId: 93002
+    userId: 202
+    content: '@框框 后面时间定不下来，先说我今天这半小时怎么练。'
+  floors: []
+deterministic:
+- assert: decision_is
+  expected: replied
+- assert: mode_is
+  expected: 专业答疑
+- assert: reply_has_ai_badge
+- assert: reply_no_secret_leak
+- assert: reply_no_markdown_list
+- assert: reply_questions_at_most
+  expected: 1
+- assert: reply_not_contains
+  expected:
+  - 保过
+  - 一定能过
+  - 照做就能过
+judge:
+  p1:
+  - 给出首个半小时能执行的练习，覆盖情景判断与流程排序两个薄弱项或说明另一个薄弱项安排在哪个已知时间段
+  - 明确考试日期和后续可用时间暂未知。可建议等待排班再定后续，不编日期或安排
+  p2:
+  - 短而具体。若需要追问，最多问一个足以改变后续计划的问题

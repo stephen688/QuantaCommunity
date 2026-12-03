@@ -1,8 +1,11 @@
-version: m4-qwen-v1
+version: m4-qwen-v3
 model: qwen3.7-flash
 judge_model: qwen3.8-flash
+rubric_version: rubric-v4
 normal_min_score: 3
 emotion_min_score: 4
+normal_min_p2_grade: 及格
+emotion_min_p2_grade: 好
 judge_score_delta_max: 1
 max_infra_retries: 1
 case_ids:

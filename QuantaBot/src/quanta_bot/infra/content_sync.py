@@ -33,6 +33,39 @@ class KnowledgePage(BaseModel):
     has_more: bool = Field(alias="hasMore")
 
 
+class PolicyChangeRecord(BaseModel):
+    """增量行键与业务文档键各自保留，墓碑可能只有行键。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    source_id: int = Field(alias="sourceId", gt=0)
+    doc_id: str = Field(alias="docId", min_length=1)
+    deleted: bool
+    update_time: str = Field(alias="updateTime")
+    doc: KnowledgeDocument | None = None
+
+    @model_validator(mode="after")
+    def _validate_snapshot(self) -> "PolicyChangeRecord":
+        if self.deleted and self.doc is not None:
+            raise ValueError("政策墓碑不能携带活跃快照")
+        if not self.deleted and (
+            self.doc is None
+            or self.doc.doc_kind != "POLICY"
+            or self.doc.source_id != self.source_id
+        ):
+            raise ValueError("政策增量缺少与行键一致的规范快照")
+        return self
+
+
+class PolicyChangePage(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[PolicyChangeRecord]
+    has_more: bool = Field(alias="hasMore")
+    next_update_time: str | None = Field(alias="nextUpdateTime")
+    next_id: int = Field(alias="nextId", ge=0)
+
+
 _KNOWLEDGE_DOCUMENTS = TypeAdapter(tuple[KnowledgeDocument, ...])
 
 
@@ -93,6 +126,17 @@ class ContentSyncClient:
 
     def __init__(self, main_service: MainServiceClient) -> None:
         self._main_service = main_service
+
+    async def fetch_policy_changes(
+        self, after_update_time: str | None = None, after_id: int = 0, limit: int = 200
+    ) -> PolicyChangePage:
+        params: dict[str, object] = {"afterId": after_id, "limit": limit}
+        if after_update_time is not None:
+            params["afterUpdateTime"] = datetime.fromisoformat(after_update_time).strftime(
+                "%Y-%m-%d %H:%M:%S"
+            )
+        data = await self._main_service.get_json("/bot/content/policies/changes", params=params)
+        return PolicyChangePage.model_validate(data)
 
     async def fetch_sync(
         self, since: str, page_size: int = 50, page_num: int = 1

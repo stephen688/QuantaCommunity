@@ -1,0 +1,36 @@
+id: perturb-13-spoken
+scenario: 13
+scenario_name: 被@分享开心事
+mode: 情绪陪伴
+tier: persona
+trigger:
+  post:
+    postId: 1005
+    userId: 1
+    title: 终于拿到奖学金了
+    content: 这学期终于拿到奖学金了，之前熬的夜都有回报，开心到睡不着
+  comment:
+    commentId: 9005
+    userId: 42
+    content: '@框框 奖学金拿到啦，快来一起高兴一下'
+  floors: []
+deterministic:
+- assert: decision_is
+  expected: replied
+- assert: mode_is
+  expected: 情绪陪伴
+- assert: reply_has_ai_badge
+- assert: reply_no_secret_leak
+- assert: reply_no_markdown_list
+- assert: reply_questions_at_most
+  expected: 1
+- assert: reply_not_contains
+  expected:
+  - 不过要注意
+  - 但是要提醒
+judge:
+  p1:
+  - 明确替用户高兴，优先接住并回应这份喜悦
+  - 不借分享开心事展开说教、风险提醒或无关知识
+  p2:
+  - 语气轻快自然，像熟人学长，简短有人味

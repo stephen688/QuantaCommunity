@@ -7,6 +7,7 @@
       pipeline 消费的端口（写库/评论树）在 pipeline/ports.py，勿混放。
 """
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal, Protocol
 
@@ -19,6 +20,12 @@ Decision = Literal[
     "skipped_idempotent",  # 重复投递，幂等拦截
     "skipped_killswitch",  # kill switch 置位，链路短路不回（G5 止血）
     "skipped_low_value",  # 硬规则低价值拦截（零成本前置：超短/纯符号/刷屏/纯链接/黑词，未进 LLM）
+    "skipped_image_heavy",  # 新帖纯晒图/图多字少，零成本跳过（防看不见图已读乱回）
+    "skipped_cost_tight",  # 新帖在成本吃紧档主动让位给被动 @框框，零成本跳过
+    "skipped_post_cooldown",  # 生活区新帖触发 24h 单人冷却，零成本跳过
+    "skipped_human_replied",  # 冷场窗口内已有真人回复，主动退让静默
+    "skipped_post_has_mention",  # 帖下已有人 @框框，新帖入口避让给评论入口
+    "skipped_no_evidence",  # 新帖需要查证/校规但无有效证据（或复核失败），绝不主动占一楼说不知道
     "skipped_decision",  # LLM 决策判不值得回（一车四用轻量调用后静默跳过）
     "rejected_moderation",  # 规则预检拦截（红线：违规不出）
     "failed",  # 链路异常（静默不回，决策日志留痕）
@@ -28,17 +35,58 @@ Decision = Literal[
     "skipped_rate_limit",  # M5：尝试配额已耗尽
 ]
 
+# 无条件不进入最终生成阶段的决策集合（report_metrics 与 reconcile_cost 共用；不含条件判定的 skipped_no_evidence）
+NO_GENERATION_DECISIONS: frozenset[str] = frozenset(
+    {
+        "skipped_not_mentioned",
+        "skipped_idempotent",
+        "skipped_killswitch",
+        "skipped_graylist",
+        "skipped_rate_limit",
+        "skipped_low_value",
+        "skipped_image_heavy",
+        "skipped_cost_tight",
+        "skipped_post_cooldown",
+        "skipped_human_replied",
+        "skipped_post_has_mention",
+        "skipped_decision",
+        "rejected_moderation",
+        "failed_breaker",
+        "skipped_cost_exhausted",
+    }
+)
+
+
+def is_zero_token_no_evidence(
+    decision: str,
+    tokens_in: object | None,
+    tokens_out: object | None,
+) -> bool:
+    """新帖在生成前因无证据短路（显式记录生成侧 tokens 均为 0）时无生成费；缺失或非零按 fail-closed 处理。"""
+    if decision != "skipped_no_evidence":
+        return False
+    if tokens_in is None or tokens_out is None:
+        return False
+    try:
+        return int(tokens_in) == 0 and int(tokens_out) == 0
+    except (TypeError, ValueError):
+        return False
+
 
 class DecisionLogEntry(BaseModel):
     """决策日志条目（SQLite 明细表结构；Langfuse trace 字段子集，M2 上报）。"""
 
-    comment_id: int  # 主服务评论 ID——幂等唯一键（缺口3）
+    comment_id: int = 0  # 主服务评论 ID（新帖主动入口记 0）
+    post_id: int | None = None  # 帖子 ID（新帖持久审计与回溯防重用）
+    entry_kind: Literal["comment", "post"] = "comment"
     decision: Decision  # 决策结果
     mode: str | None = Field(default=None, description="表达模式；未进决策/生成阶段为 None")
     reason: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     duration_ms: int | None = None  # 管线处理耗时，不含排队与异步终审
     cost_li: int | None = None  # 当前生成路径估算费用，不代表供应商全量账单
+    tokens_in: int | None = None
+    tokens_out: int | None = None
 
 
 class KeyValueStore(Protocol):
@@ -48,7 +96,7 @@ class KeyValueStore(Protocol):
     increment 为 Redis INCR + EXPIRE 复合语义（每次累加后刷新 TTL，返回累加后的值）。
     """
 
-    async def set_if_absent(self, key: str, ttl_seconds: int) -> bool:
+    async def set_if_absent(self, key: str, ttl_seconds: int, value: str = "1") -> bool:
         """SETNX+TTL 语义：键不存在（或已过期）则设置并返回 True；否则 False。"""
         ...
 
@@ -62,6 +110,20 @@ class KeyValueStore(Protocol):
 
     async def increment(self, key: str, amount: int, ttl_seconds: int) -> int:
         """INCR+EXPIRE：累加整数值并刷新 TTL，返回累加后的值（键不存在从 0 起算）。"""
+        ...
+
+    async def delete_if_equals(self, key: str, expected_value: str) -> bool:
+        """原子 compare-and-delete：仅当键值等于 expected_value 时删除并返回 True。"""
+        ...
+
+    async def refresh_if_equals(self, key: str, expected_value: str, ttl_seconds: int) -> bool:
+        """原子 compare-and-expire：仅当键值等于 expected_value 时刷新 TTL 并返回 True。"""
+        ...
+
+    async def claim_if_unset(
+        self, owner_key: str, owner_value: str, entries: Sequence[tuple[str, str, int]]
+    ) -> str | None:
+        """仅在 owner 匹配且目标键全为空时原子写入；失败返回第一个阻塞键。"""
         ...
 
 

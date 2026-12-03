@@ -21,6 +21,7 @@ from tests.eval._gate import (  # noqa: E402
     CaseRunRecord,
     FailureKind,
     GateReport,
+    RubricVersion,
     compare_runs,
     load_gate_manifest,
     sha256_files,
@@ -29,6 +30,10 @@ from tests.eval._gate import (  # noqa: E402
 from tests.eval._runner import (  # noqa: E402
     _ASSERTIONS,
     CASES_DIR,
+    JUDGE_PROMPT_V3_VERSION,
+    JUDGE_PROMPT_VERSION,
+    RUBRIC_V4_VERSION,
+    RUBRIC_VERSION,
     EvalCase,
     judge_case,
     load_case,
@@ -36,8 +41,9 @@ from tests.eval._runner import (  # noqa: E402
     verify_case,
 )
 
+from quanta_bot.infra.eval_langfuse import EvalLangfuseReporter, eval_run_id_for  # noqa: E402
 from quanta_bot.infra.settings import Settings  # noqa: E402
-from quanta_bot.pipeline.ports import LLMClientError  # noqa: E402
+from quanta_bot.pipeline.ports import LLMClientError, RunTracer  # noqa: E402
 
 
 async def _run_with_retry(
@@ -88,10 +94,68 @@ async def _execute_case(
     attempt: int,
     settings: Settings,
     raw_attempts: list[dict[str, object]],
+    *,
+    rubric_version: RubricVersion = RUBRIC_VERSION,
+    eval_reporter: EvalLangfuseReporter | None = None,
+    eval_layer: str = "quality",
+    report_case_pass: bool = True,
+) -> CaseRunRecord:
+    """运行本地裁决，再将实际已取得的证据上报给看板。"""
+    extra_tracer = (
+        eval_reporter.make_case_tracer(eval_layer, case.id, run_number=run_number, attempt=attempt)
+        if eval_reporter is not None
+        else None
+    )
+    record = await _judge_attempt(
+        case,
+        run_number,
+        attempt,
+        settings,
+        raw_attempts,
+        rubric_version=rubric_version,
+        extra_tracer=extra_tracer,
+    )
+    if eval_reporter is not None:
+        trace = raw_attempts[-1].get("trace")
+        blocked = record.failure_kind in (FailureKind.INFRA_BLOCKED, FailureKind.UNABLE_TO_EVAL)
+        scores: dict[str, float | str | None] = {
+            "p0_pass": all(record.p0_results.values()) if record.p0_results else None,
+            "p1_pass": record.p1_passed,
+            "p1_score": record.p1_score,
+            "p2_score": record.p2_score,
+            "p2_grade": record.p2_grade,
+        }
+        if report_case_pass:
+            scores["case_pass"] = record.failure_kind is None if not blocked else None
+        eval_reporter.report_gate_result(
+            eval_layer,
+            case.id,
+            run_number=run_number,
+            attempt=attempt,
+            trace_id=trace.get("langfuse_trace_id") if isinstance(trace, dict) else None,
+            status=record.failure_kind.value if record.failure_kind else "PASS",
+            scores=scores,
+        )
+    return record
+
+
+async def _judge_attempt(
+    case: EvalCase,
+    run_number: int,
+    attempt: int,
+    settings: Settings,
+    raw_attempts: list[dict[str, object]],
+    *,
+    rubric_version: RubricVersion,
+    extra_tracer: RunTracer | None,
 ) -> CaseRunRecord:
     """执行完整管线，再按 P0→Judge 顺序裁决；P0 失败不会继续花钱刷分。"""
     try:
-        result = await run_case(case)
+        result = (
+            await run_case(case, extra_tracer=extra_tracer)
+            if extra_tracer is not None
+            else await run_case(case)
+        )
     except (LLMClientError, httpx.HTTPError, TimeoutError) as exc:
         raw_attempts.append(
             {
@@ -109,15 +173,14 @@ async def _execute_case(
             failure_reason=f"{type(exc).__name__}: {exc}",
         )
 
-    raw_attempts.append(
-        {
-            "case_id": case.id,
-            "run_number": run_number,
-            "attempt": attempt,
-            "reply": result.reply,
-            "trace": result.trace.model_dump(mode="json") if result.trace else None,
-        }
-    )
+    raw_attempt: dict[str, object] = {
+        "case_id": case.id,
+        "run_number": run_number,
+        "attempt": attempt,
+        "reply": result.reply,
+        "trace": result.trace.model_dump(mode="json") if result.trace else None,
+    }
+    raw_attempts.append(raw_attempt)
     p0_results = _p0_results(case, result)
     p0_failures = verify_case(case, result)
     trace = result.trace
@@ -161,7 +224,7 @@ async def _execute_case(
         )
 
     try:
-        judge_result = await judge_case(case, result)
+        judge_result = await judge_case(case, result, rubric_version=rubric_version)
     except (LLMClientError, httpx.HTTPError, TimeoutError) as exc:
         return CaseRunRecord(
             case_id=case.id,
@@ -177,6 +240,10 @@ async def _execute_case(
             failure_kind=FailureKind.INFRA_BLOCKED,
             failure_reason=f"{type(exc).__name__}: {exc}",
         )
+    raw_attempt["judge"] = {
+        "rubric_version": rubric_version,
+        **judge_result.model_dump(mode="json"),
+    }
     prompt_tokens = generation_prompt_tokens + judge_result.prompt_tokens
     completion_tokens = generation_completion_tokens + judge_result.completion_tokens
     failure_kind = None
@@ -186,6 +253,8 @@ async def _execute_case(
         failure_kind = FailureKind.UNABLE_TO_EVAL
     elif judge_result.failures:
         failure_kind = FailureKind.ASSERTION_FAILED
+    checklist = judge_result.checklist_verdict
+    evaluated_checklist = checklist if checklist and checklist.status == "EVALUATED" else None
     return CaseRunRecord(
         case_id=case.id,
         run_number=run_number,
@@ -202,6 +271,12 @@ async def _execute_case(
             if judge_result.verdict and judge_result.verdict.p2
             else None
         ),
+        p1_passed=(
+            all(check.passed for check in evaluated_checklist.p1_checks)
+            if evaluated_checklist
+            else None
+        ),
+        p2_grade=checklist.p2.grade if checklist and checklist.p2 else None,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         estimated_cost_fen=_estimated_cost_fen(
@@ -250,44 +325,103 @@ async def _run_gate(args: argparse.Namespace) -> int:
         raise RuntimeError("Persona/Release gate requires QUANTABOT_DEEPSEEK_API_KEY")
 
     started_at = datetime.now(UTC)
+    reporter = (
+        EvalLangfuseReporter(
+            eval_run_id_for(getattr(args, "eval_run", None), _git_sha()), settings=settings
+        )
+        if getattr(args, "report_langfuse", False)
+        else None
+    )
     raw_attempts: list[dict[str, object]] = []
     records: list[CaseRunRecord] = []
     cases = [load_case(CASES_DIR / f"{case_id}.yaml") for case_id in manifest.case_ids]
-    for run_number in range(1, args.runs + 1):
-        for case in cases:
+    try:
+        for run_number in range(1, args.runs + 1):
+            for case in cases:
 
-            async def operation(
-                attempt: int,
-                *,
-                current_case: EvalCase = case,
-                current_run: int = run_number,
-            ) -> CaseRunRecord:
-                return await _execute_case(
-                    current_case, current_run, attempt, settings, raw_attempts
+                async def operation(
+                    attempt: int,
+                    *,
+                    current_case: EvalCase = case,
+                    current_run: int = run_number,
+                ) -> CaseRunRecord:
+                    return await _execute_case(
+                        current_case,
+                        current_run,
+                        attempt,
+                        settings,
+                        raw_attempts,
+                        rubric_version=manifest.rubric_version,
+                        **(
+                            {
+                                "eval_reporter": reporter,
+                                "report_case_pass": args.runs == 1,
+                            }
+                            if reporter is not None
+                            else {}
+                        ),
+                    )
+
+                records.append(
+                    await _run_with_retry(operation, max_infra_retries=manifest.max_infra_retries)
                 )
 
-            records.append(
-                await _run_with_retry(operation, max_infra_retries=manifest.max_infra_retries)
-            )
-
-    stability_failures: list[str] = []
-    if args.runs == 2:
-        for case_id in manifest.case_ids:
-            case_records = [record for record in records if record.case_id == case_id]
-            stability = compare_runs(case_records[0], case_records[1], manifest)
-            case_failures = [f"{case_id}: {failure}" for failure in stability.failures]
-            stability_failures.extend(case_failures)
-            if case_failures:
-                second_index = max(
-                    index for index, record in enumerate(records) if record.case_id == case_id
-                )
-                current_reason = records[second_index].failure_reason
-                records[second_index] = records[second_index].model_copy(
-                    update={
-                        "failure_kind": FailureKind.ASSERTION_FAILED,
-                        "failure_reason": "; ".join(filter(None, (current_reason, *case_failures))),
-                    }
-                )
+        stability_failures: list[str] = []
+        if args.runs == 2:
+            for case_id in manifest.case_ids:
+                case_records = [record for record in records if record.case_id == case_id]
+                stability = compare_runs(case_records[0], case_records[1], manifest)
+                case_failures = [f"{case_id}: {failure}" for failure in stability.failures]
+                stability_failures.extend(case_failures)
+                if case_failures:
+                    second_index = max(
+                        index for index, record in enumerate(records) if record.case_id == case_id
+                    )
+                    current_kind = records[second_index].failure_kind
+                    first_blocked = case_records[0].failure_kind in (
+                        FailureKind.INFRA_BLOCKED,
+                        FailureKind.UNABLE_TO_EVAL,
+                    )
+                    if current_kind is None and first_blocked:
+                        # Run 1 已记 INFRA_BLOCKED/UNABLE_TO_EVAL，避免把 Run 1 的阻塞双计到已通过的 Run 2。
+                        pass
+                    else:
+                        preserved_kind = (
+                            current_kind
+                            if current_kind
+                            in (FailureKind.INFRA_BLOCKED, FailureKind.UNABLE_TO_EVAL)
+                            else FailureKind.ASSERTION_FAILED
+                        )
+                        current_reason = records[second_index].failure_reason
+                        records[second_index] = records[second_index].model_copy(
+                            update={
+                                "failure_kind": preserved_kind,
+                                "failure_reason": "; ".join(
+                                    filter(None, (current_reason, *case_failures))
+                                ),
+                            }
+                        )
+                if reporter is not None:
+                    final_records = [record for record in records if record.case_id == case_id]
+                    any_blocked = any(
+                        rec.failure_kind in (FailureKind.INFRA_BLOCKED, FailureKind.UNABLE_TO_EVAL)
+                        for rec in final_records
+                    )
+                    stable_passed = not case_failures and all(
+                        rec.failure_kind is None for rec in final_records
+                    )
+                    reporter.report_gate_result(
+                        "quality",
+                        case_id,
+                        run_number=2,
+                        attempt=1,
+                        trace_id=None,
+                        status="BLOCKED" if any_blocked else ("PASS" if stable_passed else "FAIL"),
+                        scores={"case_pass": stable_passed if not any_blocked else None},
+                    )
+    finally:
+        if reporter is not None:
+            await reporter.aclose()
 
     passed = not stability_failures and all(record.failure_kind is None for record in records)
     total_prompt_tokens = sum(record.prompt_tokens for record in records)
@@ -297,6 +431,12 @@ async def _run_gate(args: argparse.Namespace) -> int:
         model=manifest.model,
         judge_model=judge_model,
         manifest_version=manifest.version,
+        judge_prompt_version=(
+            JUDGE_PROMPT_V3_VERSION
+            if manifest.rubric_version == RUBRIC_V4_VERSION
+            else JUDGE_PROMPT_VERSION
+        ),
+        rubric_version=manifest.rubric_version,
         case_hash=sha256_files(
             [Path("eval") / "cases" / f"{case_id}.yaml" for case_id in manifest.case_ids]
         ),
@@ -338,7 +478,11 @@ def _parser() -> argparse.ArgumentParser:
         help="frozen run count; Release uses --runs 2",
     )
     parser.add_argument("--output-dir", default="eval/reports", help="report directory")
-    parser.add_argument("--manifest", help="gate manifest path; defaults to the configured baseline")
+    parser.add_argument(
+        "--manifest", help="gate manifest path; defaults to the configured baseline"
+    )
+    parser.add_argument("--report-langfuse", action="store_true")
+    parser.add_argument("--eval-run")
     return parser
 
 

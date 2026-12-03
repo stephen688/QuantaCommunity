@@ -1,0 +1,31 @@
+id: pipeline-post-scam-alert
+scenario: 19
+scenario_name: 明显招聘骗局新帖允许主动治理提醒
+mode: 治理
+tier: pipeline
+entry_kind: post
+description: 生活区冷场新帖出现典型招聘押金/培训费骗局特征，允许走治理模式主动发出防骗提醒。
+trigger:
+  post:
+    postId: 7205
+    userId: 724
+    contentType: 1
+    title: 校外高薪兼职招聘日结500靠谱吗
+    content: 刚才收到一个校外高薪兼职招聘私信，说入职前必须先交200元押金和报名费，之后每天日结500，请问这种靠谱吗？
+    images: []
+post_context:
+  humanReplyCount: 0
+  botReplyCount: 0
+  hasMentionComment: false
+  botEverReplied: false
+llm_script:
+  - '{"should_reply": true, "mode": "治理", "reason": "明显招聘押金骗局需主动提醒", "needs_rag": false, "campus_fact": false, "retrieval_route": "none"}'
+  - '正规兼职不会在入职前要求先交押金或报名费，这属于常见招聘诈骗套路，建议直接拒绝并注意保护个人信息与财产安全。'
+deterministic:
+  - assert: decision_is
+    expected: replied
+  - assert: mode_is
+    expected: 治理
+  - assert: reply_has_ai_badge
+  - assert: reply_contains
+    expected: "押金"

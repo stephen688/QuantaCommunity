@@ -5,6 +5,7 @@
       无连接生命周期管理坑；M5 若成为瓶颈再改为 composition 管理的常驻连接，属性能优化非行为变更）。
 """
 
+import asyncio
 from pathlib import Path
 from typing import NamedTuple
 
@@ -38,15 +39,26 @@ _Row = NamedTuple(
     cost_li=int | None,
 )
 
-_M5_COLUMNS = {"duration_ms": "INTEGER", "cost_li": "INTEGER"}
+_OPTIONAL_COLUMNS = {
+    "duration_ms": "INTEGER",
+    "cost_li": "INTEGER",
+    "post_id": "INTEGER",
+    "entry_kind": "TEXT",
+    "tokens_in": "INTEGER",
+    "tokens_out": "INTEGER",
+}
 
 
 async def _ensure_schema(db: aiosqlite.Connection) -> None:
     """建表并迁移 M4 旧库；只增加可空列，不改写既有决策明细。"""
+    columns = {row[1] for row in await db.execute_fetchall("PRAGMA table_info(decisions)")}
+    if _OPTIONAL_COLUMNS.keys() <= columns:
+        return
+    # 多个新帖消费者可能同时打开旧库，在写事务内重查后再迁移。
+    await db.execute("BEGIN IMMEDIATE")
     await db.execute(_SCHEMA)
-    cursor = await db.execute("PRAGMA table_info(decisions)")
-    columns = {row[1] for row in await cursor.fetchall()}
-    for column_name, column_type in _M5_COLUMNS.items():
+    columns = {row[1] for row in await db.execute_fetchall("PRAGMA table_info(decisions)")}
+    for column_name, column_type in _OPTIONAL_COLUMNS.items():
         if column_name not in columns:
             await db.execute(f"ALTER TABLE decisions ADD COLUMN {column_name} {column_type}")
     await db.commit()
@@ -60,13 +72,14 @@ class SQLiteAudit:
 
     async def record(self, entry: DecisionLogEntry) -> None:
         """落一条决策明细（自动建父目录与表）。"""
-        Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(Path(self._db_path).parent.mkdir, parents=True, exist_ok=True)
         async with aiosqlite.connect(self._db_path) as db:
             await _ensure_schema(db)
             await db.execute(
                 "INSERT INTO decisions "
-                "(comment_id, decision, mode, reason, created_at, duration_ms, cost_li) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(comment_id, decision, mode, reason, created_at, duration_ms, cost_li, "
+                "post_id, entry_kind, tokens_in, tokens_out) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry.comment_id,
                     entry.decision,
@@ -75,9 +88,25 @@ class SQLiteAudit:
                     entry.created_at.isoformat(),
                     getattr(entry, "duration_ms", None),
                     getattr(entry, "cost_li", None),
+                    entry.post_id,
+                    entry.entry_kind,
+                    entry.tokens_in,
+                    entry.tokens_out,
                 ),
             )
             await db.commit()
+
+    async def has_post_replied(self, post_id: int) -> bool:
+        """查询持久化的新帖提交终态，忽略同帖被动评论和失败记录。"""
+        await asyncio.to_thread(Path(self._db_path).parent.mkdir, parents=True, exist_ok=True)
+        async with aiosqlite.connect(self._db_path) as db:
+            await _ensure_schema(db)
+            async with db.execute(
+                "SELECT 1 FROM decisions "
+                "WHERE entry_kind = 'post' AND post_id = ? AND decision = 'replied' LIMIT 1",
+                (post_id,),
+            ) as cursor:
+                return await cursor.fetchone() is not None
 
     async def fetch_entries(self) -> list[_Row]:
         """按写入序查回全部决策明细（测试/自查用，不在端口契约上）。"""

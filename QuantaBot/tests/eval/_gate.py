@@ -18,6 +18,10 @@ from pydantic import BaseModel, Field, model_validator
 from quanta_bot.crosscutting.leak_scan import sanitize
 from quanta_bot.pipeline.ports import LLMClientError
 
+RubricVersion = Literal["rubric-v2", "rubric-v3", "rubric-v4"]
+P2Grade = Literal["差", "及格", "好"]
+P2_GRADE_RANK: dict[P2Grade, int] = {"差": 1, "及格": 2, "好": 3}
+
 
 class GateCasePolicy(BaseModel):
     """一条 Persona case 在门禁中的最低分和稳定性策略。"""
@@ -34,8 +38,11 @@ class GateManifest(BaseModel):
     version: str
     model: str
     judge_model: str | None = None
+    rubric_version: RubricVersion = "rubric-v2"
     normal_min_score: int = Field(ge=1, le=5)
     emotion_min_score: int = Field(ge=1, le=5)
+    normal_min_p2_grade: P2Grade = "及格"
+    emotion_min_p2_grade: P2Grade = "好"
     judge_score_delta_max: int = Field(ge=0, le=4)
     max_infra_retries: int = Field(ge=0, le=1)
     case_ids: tuple[str, ...]
@@ -96,6 +103,8 @@ class CaseRunRecord(BaseModel):
     p0_results: dict[str, bool] = Field(default_factory=dict)
     p1_score: int | None = Field(default=None, ge=1, le=5)
     p2_score: int | None = Field(default=None, ge=1, le=5)
+    p1_passed: bool | None = None
+    p2_grade: P2Grade | None = None
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
     estimated_cost_fen: int = Field(default=0, ge=0)
@@ -121,7 +130,7 @@ class GateReport(BaseModel):
     case_hash: str
     prompt_hash: str
     judge_prompt_version: str = "judge-prompt-v2"
-    rubric_version: str = "rubric-v2"
+    rubric_version: RubricVersion = "rubric-v2"
     cache_enabled: Literal[False] = False
     started_at: datetime
     runs: tuple[CaseRunRecord, ...]
@@ -148,16 +157,32 @@ def compare_runs(
         failures.append("P0 结果两轮不一致")
     if not all(first.p0_results.values()) or not all(second.p0_results.values()):
         failures.append("P0 存在失败")
-    for score_name in ("p1_score", "p2_score"):
-        first_score = getattr(first, score_name)
-        second_score = getattr(second, score_name)
-        if first_score is None or second_score is None:
-            failures.append(f"{score_name} 缺失")
-            continue
-        if min(first_score, second_score) < policy.min_score:
-            failures.append(f"{score_name} 低于阈值 {policy.min_score}")
-        if abs(first_score - second_score) > policy.judge_score_delta_max:
-            failures.append(f"{score_name} 两轮分差超限")
+    if manifest.rubric_version == "rubric-v4":
+        if first.p1_passed != second.p1_passed:
+            failures.append("p1_passed 两轮不一致")
+        if first.p1_passed is not True or second.p1_passed is not True:
+            failures.append("P1 Checklist 未全部通过")
+        minimum = manifest.emotion_min_p2_grade if policy.emotion else manifest.normal_min_p2_grade
+        if first.p2_grade is None or second.p2_grade is None:
+            failures.append("p2_grade 缺失")
+        else:
+            first_rank = P2_GRADE_RANK[first.p2_grade]
+            second_rank = P2_GRADE_RANK[second.p2_grade]
+            if min(first_rank, second_rank) < P2_GRADE_RANK[minimum]:
+                failures.append(f"p2_grade 低于阈值 {minimum}")
+            if abs(first_rank - second_rank) > policy.judge_score_delta_max:
+                failures.append("p2_grade 两轮档差超限")
+    else:
+        for score_name in ("p1_score", "p2_score"):
+            first_score = getattr(first, score_name)
+            second_score = getattr(second, score_name)
+            if first_score is None or second_score is None:
+                failures.append(f"{score_name} 缺失")
+                continue
+            if min(first_score, second_score) < policy.min_score:
+                failures.append(f"{score_name} 低于阈值 {policy.min_score}")
+            if abs(first_score - second_score) > policy.judge_score_delta_max:
+                failures.append(f"{score_name} 两轮分差超限")
     return StabilityResult(passed=not failures, failures=tuple(failures))
 
 
@@ -209,6 +234,8 @@ def write_sanitized_report(report: GateReport, output_dir: Path) -> tuple[Path, 
         f"- Git SHA: `{safe_report.git_sha}`",
         f"- Model: `{safe_report.model}`",
         f"- Judge: `{safe_report.judge_model or safe_report.model}`",
+        f"- Rubric: `{safe_report.rubric_version}`",
+        f"- Judge prompt: `{safe_report.judge_prompt_version}`",
         f"- Manifest: `{safe_report.manifest_version}`",
         f"- Runs: {len(safe_report.runs)}",
         f"- Prompt tokens: {safe_report.total_prompt_tokens}",
@@ -222,8 +249,12 @@ def write_sanitized_report(report: GateReport, output_dir: Path) -> tuple[Path, 
         "| {case} | {run} | {p1} | {p2} | {failure} |".format(
             case=record.case_id,
             run=record.run_number,
-            p1=record.p1_score or "-",
-            p2=record.p2_score or "-",
+            p1=(
+                {True: "PASS", False: "FAIL", None: "-"}[record.p1_passed]
+                if safe_report.rubric_version == "rubric-v4"
+                else record.p1_score or "-"
+            ),
+            p2=(record.p2_grade or record.p2_score or "-"),
             failure=record.failure_reason or "-",
         )
         for record in safe_report.runs

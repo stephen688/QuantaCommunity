@@ -7,6 +7,7 @@
 """
 
 import time
+from collections.abc import Sequence
 
 import redis.asyncio as aioredis
 
@@ -22,12 +23,12 @@ class InMemoryKV:
         expire_at = self._expiry.get(key)
         return expire_at is not None and expire_at > now
 
-    async def set_if_absent(self, key: str, ttl_seconds: int) -> bool:
+    async def set_if_absent(self, key: str, ttl_seconds: int, value: str = "1") -> bool:
         """SETNX+TTL：键不存在或已过期 → 设置并 True；存在且未过期 → False。"""
         now = time.monotonic()
         if self._alive(key, now):
             return False
-        self._values[key] = "1"
+        self._values[key] = value
         self._expiry[key] = now + max(ttl_seconds, 0)
         return True
 
@@ -55,6 +56,73 @@ class InMemoryKV:
         self._expiry[key] = now + max(ttl_seconds, 0)
         return new_value
 
+    async def delete_if_equals(self, key: str, expected_value: str) -> bool:
+        """原子 compare-and-delete（单线程事件循环内无让出点）。"""
+        now = time.monotonic()
+        if not self._alive(key, now):
+            return False
+        if self._values.get(key) != expected_value:
+            return False
+        self._values.pop(key, None)
+        self._expiry.pop(key, None)
+        return True
+
+    async def refresh_if_equals(self, key: str, expected_value: str, ttl_seconds: int) -> bool:
+        """原子 compare-and-expire：仅当值匹配且未过期时刷新 TTL。"""
+        now = time.monotonic()
+        if not self._alive(key, now):
+            return False
+        if self._values.get(key) != expected_value:
+            return False
+        self._expiry[key] = now + max(ttl_seconds, 0)
+        return True
+
+    async def claim_if_unset(
+        self, owner_key: str, owner_value: str, entries: Sequence[tuple[str, str, int]]
+    ) -> str | None:
+        now = time.monotonic()
+        if not self._alive(owner_key, now) or self._values.get(owner_key) != owner_value:
+            return owner_key
+        for key, _, _ in entries:
+            if self._alive(key, now):
+                return key
+        for key, value, ttl_seconds in entries:
+            self._values[key] = value
+            self._expiry[key] = now + max(ttl_seconds, 1)
+        return None
+
+
+_LUA_DELETE_IF_EQUALS = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('del', KEYS[1])
+else
+    return 0
+end
+"""
+
+_LUA_REFRESH_IF_EQUALS = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('expire', KEYS[1], tonumber(ARGV[2]))
+else
+    return 0
+end
+"""
+
+_LUA_CLAIM_IF_UNSET = """
+if redis.call('get', KEYS[1]) ~= ARGV[1] then
+    return KEYS[1]
+end
+for i = 2, #KEYS do
+    if redis.call('exists', KEYS[i]) == 1 then
+        return KEYS[i]
+    end
+end
+for i = 2, #KEYS do
+    redis.call('set', KEYS[i], ARGV[2 * i - 2], 'EX', ARGV[2 * i - 1])
+end
+return false
+"""
+
 
 class RedisKV:
     """真 Redis 实现（redis-py asyncio；构造惰性建连，首次调用才连接）。"""
@@ -62,9 +130,9 @@ class RedisKV:
     def __init__(self, url: str, timeout_seconds: float) -> None:
         self._redis = aioredis.from_url(url, socket_timeout=timeout_seconds, decode_responses=True)
 
-    async def set_if_absent(self, key: str, ttl_seconds: int) -> bool:
+    async def set_if_absent(self, key: str, ttl_seconds: int, value: str = "1") -> bool:
         """SETNX+TTL（redis-py 返回 True/None，统一转 bool）。"""
-        ok = await self._redis.set(key, "1", nx=True, ex=ttl_seconds)
+        ok = await self._redis.set(key, value, nx=True, ex=ttl_seconds)
         return bool(ok)
 
     async def get(self, key: str) -> str | None:
@@ -78,6 +146,27 @@ class RedisKV:
         new_value = int(await self._redis.incrby(key, amount))
         await self._redis.expire(key, ttl_seconds)
         return new_value
+
+    async def delete_if_equals(self, key: str, expected_value: str) -> bool:
+        """Lua 原子 compare-and-delete。"""
+        res = await self._redis.eval(_LUA_DELETE_IF_EQUALS, 1, key, expected_value)
+        return bool(res)
+
+    async def refresh_if_equals(self, key: str, expected_value: str, ttl_seconds: int) -> bool:
+        """Lua 原子 compare-and-expire。"""
+        res = await self._redis.eval(
+            _LUA_REFRESH_IF_EQUALS, 1, key, expected_value, str(max(ttl_seconds, 1))
+        )
+        return bool(res)
+
+    async def claim_if_unset(
+        self, owner_key: str, owner_value: str, entries: Sequence[tuple[str, str, int]]
+    ) -> str | None:
+        keys = [owner_key, *(key for key, _, _ in entries)]
+        arguments = [owner_value]
+        for _, value, ttl_seconds in entries:
+            arguments.extend((value, str(max(ttl_seconds, 1))))
+        return await self._redis.eval(_LUA_CLAIM_IF_UNSET, len(keys), *keys, *arguments)
 
     async def ping(self) -> bool:
         """连通探测（/health 专用；不在端口协议上）。"""

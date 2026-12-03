@@ -52,12 +52,12 @@ def test_default_library_loads_repo_prompts_dir() -> None:
 
 
 def test_banter_prompt_preserves_short_compound_catchphrases() -> None:
-    """接复合梗时不拆掉用户原话的识别点，确保读者一眼看出接住了哪个梗。"""
+    """接梗遵循当前楼层原梗原则，禁止硬编码特定热梗造成跨帖串味。"""
     prompt = PersonaLibrary().system_prompt("生活玩梗")
 
-    assert "短复合梗" in prompt
-    assert "第一句必须原样完整复用一次" in prompt
-    assert "输出前检查" in prompt
+    assert "当前楼层原梗" in prompt
+    assert "绝不能把无关梗词硬套到其他帖子" in prompt
+    assert "早八刺客" not in prompt
 
 
 def test_emotion_prompt_has_an_executable_brevity_budget() -> None:

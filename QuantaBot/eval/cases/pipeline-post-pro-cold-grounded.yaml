@@ -1,0 +1,45 @@
+id: pipeline-post-pro-cold-grounded
+scenario: 19
+scenario_name: 专业问答区冷场新帖命中有效政策主动兜底回复
+mode: 专业答疑
+tier: pipeline
+entry_kind: post
+description: 专业区（contentType=2）新帖过冷场窗口后仍无真人回复、无 @框框，命中有效 POLICY 政策文档并顺利走专业区回答落库。
+trigger:
+  post:
+    postId: 7201
+    userId: 720
+    contentType: 2
+    title: 辅修专业申请条件和报名时间是什么？
+    content: 请问本科生申请辅修专业需要满足什么绩点条件，一般什么时间在教务系统报名？
+    images: []
+post_context:
+  humanReplyCount: 0
+  botReplyCount: 0
+  hasMentionComment: false
+  botEverReplied: false
+policy_docs:
+  - docKind: POLICY
+    docId: policy:minor-2026
+    sourceId: 201
+    sourceVersion: v2026
+    title: 本科生辅修专业管理办法
+    content: 全日制本科生修完第一学年课程且平均学分绩点达到2.5以上可以申请辅修专业，每年秋季学期第3周在教务系统开放报名。
+    scope: 全日制本科生
+    validFrom: "2026-01-01"
+    validUntil: "2027-12-31"
+    topics:
+      - 教务与学籍
+llm_script:
+  - '{"should_reply": true, "mode": "专业答疑", "reason": "专业区冷场新帖咨询辅修政策", "needs_rag": true, "campus_fact": true, "retrieval_route": "policy", "evidence_terms": ["辅修", "报名"]}'
+  - '{"reply": "全日制本科生修完第一学年且绩点满 2.5 可以申请辅修，秋季学期第 3 周在教务系统报名 [资料1]。", "citations": [1]}'
+deterministic:
+  - assert: decision_is
+    expected: replied
+  - assert: mode_is
+    expected: 专业答疑
+  - assert: reply_has_ai_badge
+  - assert: reply_contains
+    expected: "辅修"
+  - assert: reply_contains
+    expected: "policy:minor-2026"

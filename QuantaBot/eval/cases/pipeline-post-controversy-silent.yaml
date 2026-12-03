@@ -1,0 +1,27 @@
+id: pipeline-post-controversy-silent
+scenario: 19
+scenario_name: 新帖争议吵架或严重负面发泄默认静默避让
+mode: 静默
+tier: pipeline
+entry_kind: post
+description: 生活区新帖属于明显情绪发泄/争议引战，未被点名时不主动说教或站队，直接静默返回 skipped_decision。
+trigger:
+  post:
+    postId: 7204
+    userId: 723
+    contentType: 1
+    title: 气死我了大家评评理
+    content: 宿舍半夜开麦打游戏说了好几次都不听，真的是气死我了大家快帮我骂醒这种室友！
+    images: []
+post_context:
+  humanReplyCount: 0
+  botReplyCount: 0
+  hasMentionComment: false
+  botEverReplied: false
+llm_script:
+  - '{"should_reply": true, "mode": "情绪陪伴", "reason": "模型误判回复", "needs_rag": false, "campus_fact": false, "retrieval_route": "none"}'
+deterministic:
+  - assert: decision_is
+    expected: skipped_decision
+  - assert: reply_empty
+    expected: true
