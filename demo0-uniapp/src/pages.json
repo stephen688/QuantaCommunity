@@ -1,0 +1,238 @@
+{
+  "pages": [
+    {
+      "path": "pages/home/index",
+      "style": {
+        "navigationBarTitleText": "Quanta 社区",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
+      }
+    },
+    {
+      "path": "pages/follow/index",
+      "style": {
+        "navigationBarTitleText": "关注",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
+      }
+    },
+    {
+      "path": "pages/notification/index",
+      "style": {
+        "navigationBarTitleText": "消息中心",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
+      }
+    },
+    {
+      "path": "pages/notification-interaction/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "互动通知",
+        "backgroundColor": "#ffffff",
+        "backgroundTextStyle": "dark",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/mine/index",
+      "style": {
+        "navigationBarTitleText": "我的",
+        "navigationStyle": "custom",
+        "backgroundColor": "#F6F7F9"
+      }
+    },
+    {
+      "path": "pages/search/index",
+      "style": {
+        "navigationBarTitleText": "搜索",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
+      }
+    },
+    {
+      "path": "pages/search-result/index",
+      "style": {
+        "navigationBarTitleText": "搜索结果",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
+      }
+    },
+    {
+      "path": "pages/search-ai-detail/index",
+      "style": {
+        "navigationBarTitleText": "完整总结",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9"
+      }
+    },
+    {
+      "path": "pages/publish/index",
+      "style": {
+        "navigationBarTitleText": "发布内容",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/detail-life/index",
+      "style": {
+        "navigationBarTitleText": "生活详情",
+        "navigationBarBackgroundColor": "#fffaf7",
+        "backgroundColor": "#f6f7f9",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
+      }
+    },
+    {
+      "path": "pages/detail-pro/index",
+      "style": {
+        "navigationBarTitleText": "专业详情",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark",
+        "navigationStyle": "custom",
+        "backgroundColor": "#f6f7f9"
+      }
+    },
+    {
+      "path": "pages/publish-answer/index",
+      "style": {
+        "navigationBarTitleText": "发布回答",
+        "navigationStyle": "custom",
+        "backgroundColor": "#f6f7f9"
+      }
+    },
+    {
+      "path": "pages/answer-detail/index",
+      "style": {
+        "navigationBarTitleText": "回答详情",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark",
+        "navigationStyle": "custom",
+        "backgroundColor": "#f6f7f9"
+      }
+    },
+    {
+      "path": "pages/profile-edit/index",
+      "style": {
+        "navigationBarTitleText": "编辑资料",
+        "navigationStyle": "custom",
+        "backgroundColor": "#F6F7F9"
+      }
+    },
+    {
+      "path": "pages/my-content/index",
+      "style": {
+        "navigationBarTitleText": "我的发布",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9"
+      }
+    },
+    {
+      "path": "pages/my-liked/index",
+      "style": {
+        "navigationBarTitleText": "我的点赞",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9"
+      }
+    },
+    {
+      "path": "pages/my-collect/index",
+      "style": {
+        "navigationBarTitleText": "我的收藏",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9"
+      }
+    },
+    {
+      "path": "pages/browse-history/index",
+      "style": {
+        "navigationBarTitleText": "浏览历史",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark",
+        "navigationStyle": "custom",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#F6F7F9"
+      }
+    },
+    {
+      "path": "pages/user-profile/index",
+      "style": {
+        "navigationBarTitleText": "用户主页",
+        "navigationStyle": "custom",
+        "backgroundColor": "#F6F7F9",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
+      }
+    },
+    {
+      "path": "pages/login/index",
+      "style": {
+        "navigationStyle": "custom",
+        "disableScroll": true
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarBackgroundColor": "#FFFFFF",
+    "navigationBarTitleText": "Quanta 社区",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F7F5F0",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "custom": true,
+    "color": "#8A8A8A",
+    "selectedColor": "#1E5A4C",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "text": "首页",
+        "iconPath": "static/assets/tabbar/home.png",
+        "selectedIconPath": "static/assets/tabbar/home-active.png"
+      },
+      {
+        "pagePath": "pages/follow/index",
+        "text": "关注",
+        "iconPath": "static/assets/tabbar/follow.png",
+        "selectedIconPath": "static/assets/tabbar/follow-active.png"
+      },
+      {
+        "pagePath": "pages/notification/index",
+        "text": "消息",
+        "iconPath": "static/assets/tabbar/message.png",
+        "selectedIconPath": "static/assets/tabbar/message-active.png"
+      },
+      {
+        "pagePath": "pages/mine/index",
+        "text": "我的",
+        "iconPath": "static/assets/tabbar/mine.png",
+        "selectedIconPath": "static/assets/tabbar/mine-active.png"
+      }
+    ]
+  }
+}
