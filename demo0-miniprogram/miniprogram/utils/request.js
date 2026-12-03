@@ -32,7 +32,7 @@ function showToastIfNeeded(showErrorToast, message) {
     }
 }
 function request(options) {
-    const { method = 'GET', url, data, header = {}, showErrorToast = false } = options;
+    const { method = 'GET', url, data, header = {}, showErrorToast = false, redirectOnUnauthorized = true } = options;
     const token = (0, storage_1.getToken)();
     const mergedHeader = {
         'ngrok-skip-browser-warning': '1',
@@ -52,7 +52,8 @@ function request(options) {
                 const status = res.statusCode;
                 if (status === 401) {
                     (0, storage_1.clearToken)();
-                    (0, auth_nav_1.navigateToLoginPage)();
+                    if (redirectOnUnauthorized)
+                        (0, auth_nav_1.navigateToLoginPage)();
                     const msg = '登录已失效，请重新登录';
                     showToastIfNeeded(showErrorToast, msg);
                     resolve({ ok: false, errorType: 'unauthorized', message: msg, statusCode: status });
@@ -75,7 +76,8 @@ function request(options) {
                 const code = result.code;
                 if (code === 401) {
                     (0, storage_1.clearToken)();
-                    (0, auth_nav_1.navigateToLoginPage)();
+                    if (redirectOnUnauthorized)
+                        (0, auth_nav_1.navigateToLoginPage)();
                     const msg = result.msg || '登录已失效';
                     showToastIfNeeded(showErrorToast, msg);
                     resolve({ ok: false, errorType: 'unauthorized', message: msg, statusCode: status });

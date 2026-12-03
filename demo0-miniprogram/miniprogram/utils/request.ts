@@ -105,7 +105,7 @@ function readRetryAfterSeconds(res: WechatMiniprogram.RequestSuccessCallbackResu
 }
 
 export function request<T>(options: RequestOptions): Promise<RequestResult<T>> {
-  const { method = 'GET', url, data, header = {}, showErrorToast = false } = options;
+  const { method = 'GET', url, data, header = {}, showErrorToast = false, redirectOnUnauthorized = true } = options;
   const submissionRoute = isSubmissionRoute(method, url);
   const token = getToken();
   const mergedHeader: Record<string, string> = {
@@ -127,7 +127,7 @@ export function request<T>(options: RequestOptions): Promise<RequestResult<T>> {
         const status = res.statusCode;
         if (status === 401) {
           clearToken();
-          navigateToLoginPage();
+          if (redirectOnUnauthorized) navigateToLoginPage();
           const msg = '登录已失效，请重新登录';
           showToastIfNeeded(showErrorToast, msg);
           resolve({ ok: false, errorType: 'unauthorized', message: msg, statusCode: status });
@@ -182,7 +182,7 @@ export function request<T>(options: RequestOptions): Promise<RequestResult<T>> {
         const code = result.code;
         if (code === 401) {
           clearToken();
-          navigateToLoginPage();
+          if (redirectOnUnauthorized) navigateToLoginPage();
           const msg = result.msg || '登录已失效';
           showToastIfNeeded(showErrorToast, msg);
           resolve({ ok: false, errorType: 'unauthorized', message: msg, statusCode: status });

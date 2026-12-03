@@ -35,6 +35,8 @@ export interface RequestOptions {
   data?: Record<string, unknown> | string | ArrayBuffer;
   header?: Record<string, string>;
   showErrorToast?: boolean;
+  /** 默认跳转登录页。能在当前页面恢复登录的调用方可关闭跳转。 */
+  redirectOnUnauthorized?: boolean;
 }
 
 /** 与后端 ScrollResult JSON 对齐 */
