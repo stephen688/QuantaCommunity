@@ -1,0 +1,106 @@
+/* ===== Quanta Web Unified Clean System v2 (WCAG >= 4.5:1 Dual-Theme Tokens) ===== */
+:root, [data-theme="light"] {
+  --canvas: #f5f6f7;
+  --surface: #ffffff;
+  --surface-soft: #f7f8fa;
+  --surface-hover: #f2f4f7;
+  --ink: #1f2329;
+  --ink-2: #4e5560;
+  --ink-3: #6b717c;      /* 4.91:1 on #fff */
+  --muted: #80868f;      /* decorative weak info only */
+
+  --brand: #e2570b;
+  --brand-hover: #cc4e0a;
+  --brand-text: #b54205; /* 5.79:1 on #fff, 5.24:1 on #fff3eb */
+  --brand-soft: #fff3eb;
+  --brand-rank-bg: #fff3eb;
+  --brand-rank-fg: #b54205;
+
+  --line: #ecedef;
+  --line-input: #d9dce2;
+  --quote-bg: #f7f8fa;
+  --quote-bar: #d4d7dd;
+  --tag-bg: #f3f4f6;
+  --tag-fg: #6b717c;
+
+  --success: #15804a;
+  --success-soft: #eaf6ef;
+  --like: #c94f0a;
+  --fav: #b87300;
+  --danger: #dc3c3c;
+
+  /* 顶栏主按钮：按用户决策保持中性炭黑 */
+  --cta-bg: #1f2329;
+  --cta-hover: #323842;
+  --cta-fg: #ffffff;
+  --cta-sec-bg: #f2f4f7;
+  --cta-sec-hover: #e6e9ee;
+  --cta-sec-fg: #363c46;
+  --cta-muted-fg: #6b717c;
+
+  /* QuantaBot 透明小猫统一定制瓦片底板 */
+  --bot-bg: #fff3eb;
+  --bot-line: rgba(226, 87, 11, 0.16);
+
+  /* Logo & 图片细边 */
+  --logo-bg: transparent;
+  --logo-line: transparent;
+  --logo-pad: 0px;
+  --media-inset: rgba(31, 35, 41, 0.06);
+  --photo-filter: none;
+  --dot-bg: #dc3c3c;
+  --dot-ring: #ffffff;
+
+  --font: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --canvas: #0f1012;
+  --surface: #17191d;
+  --surface-soft: #1f2126;
+  --surface-hover: #24272e;
+  --ink: #e8eaee;
+  --ink-2: #b0b6c0;
+  --ink-3: #8e94a0;      /* 5.78:1 on #17191d */
+  --muted: #7d838e;      /* 4.62:1 on #17191d */
+
+  --brand: #ea6a1f;
+  --brand-hover: #f27c35;
+  --brand-text: #f08a4b; /* 7.07:1 on #17191d */
+  --brand-soft: rgba(234, 106, 31, 0.14);
+  --brand-rank-bg: rgba(234, 106, 31, 0.14);
+  --brand-rank-fg: #f08a4b;
+
+  --line: rgba(255, 255, 255, 0.08);
+  --line-input: rgba(255, 255, 255, 0.13);
+  --quote-bg: #1f2126;
+  --quote-bar: rgba(255, 255, 255, 0.18);
+  --tag-bg: #22252c;
+  --tag-fg: #9aa0ac;
+
+  --success: #3fbf7f;
+  --success-soft: rgba(63, 191, 127, 0.14);
+  --like: #f08a4b;
+  --fav: #e5a83b;
+  --danger: #e25c5c;
+
+  --cta-bg: #e6e8ec;
+  --cta-hover: #ffffff;
+  --cta-fg: #14161a;
+  --cta-sec-bg: #24272e;
+  --cta-sec-hover: #2c3039;
+  --cta-sec-fg: #d6dae2;
+  --cta-muted-fg: #8e94a0;
+
+  --bot-bg: rgba(234, 106, 31, 0.12);
+  --bot-line: rgba(234, 106, 31, 0.22);
+
+  --logo-bg: #1f2126;
+  --logo-line: rgba(255, 255, 255, 0.12);
+  --logo-pad: 2px;
+  --media-inset: rgba(255, 255, 255, 0.06);
+  --photo-filter: brightness(0.92) contrast(1.02);
+  --dot-bg: #d9534f;
+  --dot-ring: #17191d;
+}

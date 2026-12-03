@@ -1,0 +1,25 @@
+{
+  "name": "demo0-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "preview": "vite preview --port 4174"
+  },
+  "dependencies": {
+    "@stomp/stompjs": "7.5.0",
+    "axios": "^1.16.0",
+    "pinia": "^3.0.4",
+    "vue": "^3.5.32",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.6",
+    "typescript": "^5.8.3",
+    "vite": "^8.0.10",
+    "vue-tsc": "^2.2.8"
+  }
+}
