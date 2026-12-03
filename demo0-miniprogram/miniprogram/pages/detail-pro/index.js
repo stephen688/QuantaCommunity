@@ -9,6 +9,7 @@ const real_name_service_1 = require("../../services/real-name.service");
 const detail_shared_1 = require("../../utils/detail-shared");
 const feed_error_1 = require("../../utils/feed-error");
 const report_flow_1 = require("../../utils/report-flow");
+const content_actions_1 = require("../../utils/content-actions");
 const route_1 = require("../../constants/route");
 const page_refresh_1 = require("../../utils/page-refresh");
 const user_profile_nav_1 = require("../../utils/user-profile-nav");
@@ -44,6 +45,7 @@ function mapAnswers(list) {
 }
 Page({
     data: {
+        navBarTotal: 91,
         contentIdNum: null,
         detail: null,
         typeMismatch: false,
@@ -67,6 +69,20 @@ Page({
     _answerLikeInFlight: new Set(),
     _pageHasShown: false,
     _refreshSnapshot: (0, page_refresh_1.createPageRefreshSnapshot)(),
+    onNavMetrics(e) {
+        const height = Number(e.detail?.totalHeight);
+        if (Number.isFinite(height) && height > 0) {
+            this.setData({ navBarTotal: height });
+        }
+    },
+    onBack() {
+        if (getCurrentPages().length > 1) {
+            wx.navigateBack();
+        }
+        else {
+            wx.switchTab({ url: route_1.ROUTES.HOME });
+        }
+    },
     onLoad(query) {
         const id = (0, detail_shared_1.parseDetailContentId)(query.contentId);
         if (id === null) {
@@ -168,13 +184,14 @@ Page({
         if (!cid || !this.data.detail || this.data.typeMismatch) {
             return;
         }
+        const itemList = (0, content_actions_1.buildContentActionSheetItems)(this.data.detail.authorId);
         wx.showActionSheet({
-            itemList: ['举报内容', '删除内容'],
+            itemList,
             success: (sheet) => {
-                if (sheet.tapIndex === 0) {
+                if (itemList[sheet.tapIndex] === '举报帖子') {
                     void this.runContentReport(cid);
                 }
-                else if (sheet.tapIndex === 1) {
+                else if (itemList[sheet.tapIndex] === '删除帖子') {
                     this.confirmDeleteContent(cid);
                 }
             },
@@ -193,13 +210,17 @@ Page({
         wx.showToast({ title: '已提交', icon: 'success' });
     },
     confirmDeleteContent(contentId) {
+        if (this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+            !(0, content_actions_1.canDeleteContent)(this.data.detail?.authorId))
+            return;
         wx.showModal({
             title: '删除内容',
             content: '删除后不可恢复，确定删除该内容吗？',
             confirmText: '删除',
             confirmColor: '#e54d42',
             success: (modal) => {
-                if (!modal.confirm) {
+                if (!modal.confirm || this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+                    !(0, content_actions_1.canDeleteContent)(this.data.detail?.authorId)) {
                     return;
                 }
                 void (async () => {
@@ -450,12 +471,16 @@ Page({
         if (!Number.isFinite(aid) || aid <= 0) {
             return;
         }
+        const current = this.data.answers.find((row) => row.answerId === aid);
+        if (!current) {
+            return;
+        }
         const locks = this._answerLikeInFlight;
         if (locks.has(aid)) {
             return;
         }
         locks.add(aid);
-        const res = await (0, answer_service_1.likeAnswer)(aid);
+        const res = await (0, answer_service_1.likeAnswer)(aid, current.liked !== true);
         locks.delete(aid);
         if (!res.ok) {
             wx.showToast({ title: res.message.slice(0, 18) || '操作失败', icon: 'none' });

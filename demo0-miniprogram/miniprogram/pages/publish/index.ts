@@ -35,7 +35,12 @@ type PageData = {
   titleCount: number;
   contentCount: number;
   titlePlaceholder: string;
+  contentPlaceholder: string;
   keyboardInset: number;
+  statusBarHeight: number;
+  navBarHeight: number;
+  navBarTotal: number;
+  navTitleWidth: number;
   pendingSubmissionMessage: string;
 };
 
@@ -44,7 +49,12 @@ function resolveType(raw: string | undefined): ContentType {
 }
 
 function titlePlaceholderByType(contentType: ContentType): string {
-  return contentType === CONTENT_TYPE_PROFESSIONAL ? '输入专业问题标题' : '说清楚你遇到的问题';
+  return contentType === CONTENT_TYPE_PROFESSIONAL ? '一句话说清你的问题' : '给这次分享起个标题';
+}
+
+function contentPlaceholderByType(contentType: ContentType): string {
+  return contentType === CONTENT_TYPE_PROFESSIONAL
+    ? '补充背景、尝试过的方法和具体疑问' : '分享你的经历、发现或想法';
 }
 
 Page({
@@ -60,12 +70,40 @@ Page({
     titleCount: 0,
     contentCount: 0,
     titlePlaceholder: titlePlaceholderByType(CONTENT_TYPE_LIFE),
+    contentPlaceholder: contentPlaceholderByType(CONTENT_TYPE_LIFE),
     keyboardInset: 0,
+    statusBarHeight: 24,
+    navBarHeight: 44,
+    navBarTotal: 68,
+    navTitleWidth: 150,
     pendingSubmissionMessage: '',
   } as PageData,
 
   _pendingSubmission: null as PendingSubmission<ContentPublishPayload> | null,
   _submissionCompleted: false,
+
+  initPublishNavigation() {
+    try {
+      const info = wx.getWindowInfo();
+      const statusBarHeight = info.statusBarHeight || 24;
+      const capsule = wx.getMenuButtonBoundingClientRect();
+      const navBarHeight = capsule.height > 0
+        ? Math.max(44, capsule.height + Math.max(0, capsule.top - statusBarHeight) * 2) : 44;
+      this.setData({
+        statusBarHeight, navBarHeight, navBarTotal: statusBarHeight + navBarHeight,
+        navTitleWidth: Math.max(80, Math.min(190,
+          ((capsule.left || info.windowWidth - 96) - info.windowWidth / 2 - 8) * 2)),
+      });
+    } catch { /* 缺少布局 API 时保留默认导航尺寸。 */ }
+  },
+
+  onBackTap() {
+    wx.navigateBack({ fail: () => { wx.switchTab({ url: ROUTES.HOME }); } });
+  },
+
+  onEditorKeyboardHeightChange(e: WechatMiniprogram.CustomEvent<{ height?: number }>) {
+    this.onKeyboardHeightChange(e.detail || {});
+  },
 
   onKeyboardHeightChange(res: { height?: number }) {
     const h = Math.max(0, res.height || 0);
@@ -75,10 +113,12 @@ Page({
   },
 
   onLoad(query: Record<string, string | undefined>) {
+    this.initPublishNavigation();
     const nextType = resolveType(query.contentType);
     this.setData({
       contentType: nextType,
       titlePlaceholder: titlePlaceholderByType(nextType),
+      contentPlaceholder: contentPlaceholderByType(nextType),
     });
     void this.restorePendingSubmission();
   },
@@ -91,6 +131,7 @@ Page({
     this.setData({
       contentType: nextType,
       titlePlaceholder: titlePlaceholderByType(nextType),
+      contentPlaceholder: contentPlaceholderByType(nextType),
       errorMessage: '',
     });
   },
@@ -224,6 +265,7 @@ Page({
           titleCount: payload.title.length,
           contentCount: payload.content.length,
           titlePlaceholder: titlePlaceholderByType(payload.contentType),
+          contentPlaceholder: contentPlaceholderByType(payload.contentType),
           pendingSubmissionMessage: '存在未确认提交，请点击发布重试',
         });
         wx.showToast({ title: '存在未确认提交，请点击发布重试', icon: 'none' });
@@ -294,6 +336,7 @@ Page({
       titleCount: payload.title.length,
       contentCount: payload.content.length,
       titlePlaceholder: titlePlaceholderByType(payload.contentType),
+      contentPlaceholder: contentPlaceholderByType(payload.contentType),
       pendingSubmissionMessage: '存在未确认提交，请点击发布重试',
     });
   },

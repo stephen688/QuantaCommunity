@@ -1,4 +1,5 @@
 import { indexOfFixedQuantaDepartment, QUANTA_DEPARTMENT_OPTIONS } from '../../constants/department';
+import { ROUTES } from '../../constants/route';
 import { getAuthDetail, getAuthStatus, submitUserAuth } from '../../services/user-auth.service';
 import { getUserInfo, updateUserInfo } from '../../services/user.service';
 import type { ApiErrorType } from '../../types/api';
@@ -60,6 +61,8 @@ function authStatusTitle(st?: number | null): string {
 
 Page({
   data: {
+    navBarTotal: 91,
+    navTitle: '编辑资料',
     verifyMode: false,
     pageLoading: true,
     profileErrorType: '' as ApiErrorType | '',
@@ -95,8 +98,31 @@ Page({
     keyboardInset: 0,
   },
 
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const totalHeight = Number(e.detail?.totalHeight);
+    if (Number.isFinite(totalHeight) && totalHeight > 0) {
+      this.setData({ navBarTotal: totalHeight });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.MINE });
+    }
+  },
+
+  onEditorKeyboardHeightChange(e: WechatMiniprogram.CustomEvent<{ height?: number }>) {
+    this.onKeyboardHeightChange(e.detail || {});
+  },
+
   onKeyboardHeightChange(res: { height?: number }) {
-    const h = Math.max(0, res.height || 0);
+    const height = Number(res.height ?? 0);
+    if (!Number.isFinite(height)) {
+      return;
+    }
+    const h = Math.max(0, height);
     if (h !== this.data.keyboardInset) {
       this.setData({ keyboardInset: h });
     }
@@ -109,7 +135,7 @@ Page({
     } else {
       wx.setNavigationBarTitle({ title: '编辑资料' });
     }
-    this.setData({ verifyMode });
+    this.setData({ verifyMode, navTitle: verifyMode ? '实名认证' : '编辑资料' });
     void this.reload();
   },
 

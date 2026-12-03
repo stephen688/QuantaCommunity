@@ -1,4 +1,9 @@
-<view class="pe" style="padding-bottom: calc(48rpx + env(safe-area-inset-bottom) + {{keyboardInset}}px);">
+<view class="assets-page pe-page">
+  <view class="assets__navbar">
+    <quanta-navbar title="{{navTitle}}" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
+  <view class="pe assets__body" style="padding-bottom: calc({{verifyMode ? 48 : 176}}rpx + env(safe-area-inset-bottom) + {{keyboardInset}}px);">
   <view wx:if="{{pageLoading}}" class="pe__sk">
     <feed-skeleton variant="form" count="{{2}}" />
   </view>
@@ -14,7 +19,7 @@
   </view>
 
   <block wx:elif="{{verifyMode}}">
-    <view class="pe__card card">
+    <view class="pe__card">
       <view class="pe__status-title">{{authStatusText}}</view>
       <view wx:if="{{authStatus && authStatus.auditStatus === 2 && authStatus.auditRemark}}" class="pe__reject">
         驳回原因：{{authStatus.auditRemark}}
@@ -28,7 +33,7 @@
       </view>
     </view>
 
-    <view wx:if="{{!authStatus || authStatus.auditStatus === -1 || authStatus.auditStatus === 2}}" class="pe__card card">
+    <view wx:if="{{!authStatus || authStatus.auditStatus === -1 || authStatus.auditStatus === 2}}" class="pe__card">
       <view class="section-title">身份类型</view>
       <view class="pe__id-row">
         <view
@@ -97,6 +102,7 @@
       </view>
       <button
         class="pe__btn"
+        size="mini"
         hover-class="pe__btn--hover"
         loading="{{authSubmitting}}"
         disabled="{{authSubmitting}}"
@@ -106,22 +112,25 @@
       </button>
     </view>
 
-    <view wx:if="{{authStatus && authStatus.auditStatus === 0}}" class="pe__card card pe__hint-only">
+    <view wx:if="{{authStatus && authStatus.auditStatus === 0}}" class="pe__card pe__hint-only">
       <text class="pe__hint">资料已提交，工作人员审核中。审核完成后会通过通知告知结果。</text>
     </view>
   </block>
 
   <block wx:else>
-    <view class="pe__card card">
+    <view class="pe__card pe__card--profile">
       <view class="section-title">头像</view>
       <media-uploader
+        id="profile-avatar"
         variant="avatar"
+        theme="quanta"
         value="{{images}}"
         max-count="{{1}}"
         disabled="{{submitting}}"
         bind:change="onImagesChange"
         bind:statechange="onUploadStateChange"
       />
+      <view class="pe__divider" />
       <view class="section-title">昵称</view>
       <input
         class="pe__input {{focusedField === 'nickName' ? 'pe__input--focus' : ''}} {{fieldErrors.nickName ? 'pe__input--error' : ''}}"
@@ -129,6 +138,8 @@
         placeholder="1–20 个字"
         value="{{nickName}}"
         cursor-spacing="32"
+        bindkeyboardheightchange="onEditorKeyboardHeightChange"
+        aria-label="昵称"
         bindfocus="onFieldFocus"
         bindblur="onFieldBlur"
         data-field="nickName"
@@ -136,7 +147,15 @@
       />
       <view wx:if="{{fieldErrors.nickName}}" class="pe__field-error">{{fieldErrors.nickName}}</view>
       <view class="count-text {{nickName.length >= 16 ? 'count-text--warning' : ''}}">{{nickName.length}} / 20</view>
-      <button
+      <text class="pe__hint">昵称将展示在你的主页和发布内容中</text>
+    </view>
+  </block>
+
+  <view class="pe__safe-bottom" />
+  </view>
+  <view wx:if="{{!verifyMode && !pageLoading && !profileErrorType}}" class="pe__save-bar {{keyboardInset > 0 ? 'pe__save-bar--keyboard' : ''}}" style="bottom: {{keyboardInset}}px;">
+    <button
+        size="mini"
         class="pe__btn"
         hover-class="pe__btn--hover"
         loading="{{submitting}}"
@@ -144,9 +163,6 @@
         bindtap="onSubmitProfile"
       >
         {{submitting ? '保存中…' : '保存'}}
-      </button>
-    </view>
-  </block>
-
-  <view class="pe__safe-bottom" />
+    </button>
+  </view>
 </view>

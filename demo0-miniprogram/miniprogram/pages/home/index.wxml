@@ -1,141 +1,65 @@
-﻿<view class="home-page">
-  <view class="home">
-  <view class="home__header">
-    <view class="home__header-row">
-      <view class="home__categories">
-        <view
-          wx:for="{{categoryTabs}}"
-          wx:key="key"
-          class="home__cat {{filter === item.key ? 'home__cat--active' : ''}}"
-          hover-class="home__cat--hover"
-          hover-stay-time="100"
-          data-key="{{item.key}}"
-          bindtap="onHomeCategoryTap"
-        >
-          <view class="home__cat-picto">
-            <view wx:if="{{item.icon === 'all'}}" class="home__picto home__picto--all">
-              <view class="home__picto-all-dot" wx:for="{{[1,2,3,4]}}" wx:key="*this" />
-            </view>
-            <view wx:elif="{{item.icon === 'life'}}" class="home__picto home__picto--life">
-              <view class="home__picto-life-inner" />
-            </view>
-            <view wx:else class="home__picto home__picto--pro">
-              <view class="home__picto-pro-line" />
-              <view class="home__picto-pro-line home__picto-pro-line--mid" />
-              <view class="home__picto-pro-line home__picto-pro-line--short" />
-            </view>
+<view class="home-page">
+  <view class="home__ambient" aria-hidden="true"><view class="home__orbit"><view class="home__light" /></view></view>
+  <view class="home__navbar" style="padding-top: {{statusBarHeight}}px; height: {{navBarTotal}}px;">
+    <view class="home__brand" style="height: {{navBarHeight}}px; max-width: {{navContentWidth}}px;">
+      <image class="home__logo" src="/images/quanta-mark-ref.png" mode="aspectFill" aria-hidden="true" />
+      <text class="home__brand-name">Quanta 社区</text>
+    </view>
+  </view>
+  <view class="home" style="padding-top: {{navBarTotal}}px;">
+    <view class="home__header">
+      <view class="home__search" bindtap="onSearchTap" hover-class="home__pressed" role="button" aria-label="搜索校友与内容">
+        <view class="home__magnifier" aria-hidden="true" /><text>搜索校友与内容</text>
+      </view>
+      <view class="home__filters">
+        <view class="home__categories" role="tablist" aria-label="内容分类">
+          <view wx:for="{{categoryTabs}}" wx:key="key" class="home__category {{filter === item.key ? 'home__category--selected' : ''}}"
+            data-key="{{item.key}}" bindtap="onHomeCategoryTap" hover-class="home__pressed" role="tab" aria-selected="{{filter === item.key}}">
+            <text>{{item.label}}</text>
           </view>
-          <text class="home__cat-label">{{item.label}}</text>
+        </view>
+        <view class="home__sort" role="tablist" aria-label="推荐排序">
+          <view wx:for="{{feedSceneTabs}}" wx:key="key" class="home__sort-item {{scene === item.key ? 'home__sort-item--selected' : ''}}"
+            data-key="{{item.key}}" bindtap="onHomeSceneTap" hover-class="home__pressed" role="tab" aria-selected="{{scene === item.key}}">
+            <text>{{item.label}}</text>
+          </view>
         </view>
       </view>
-      <view class="home__aside">
-        <view
-          class="home__search"
-          hover-class="home__search--hover"
-          hover-stay-time="100"
-          bindtap="onSearchTap"
-        >
-          <view class="home__search-inner">
-            <view class="home__search-ico-wrap">
-              <view class="home__search-ico" />
-              <view class="home__search-handle" />
-            </view>
-            <text class="home__search-placeholder">搜索校友与内容</text>
-          </view>
-        </view>
-        <view class="home__scene-track" role="tablist" aria-label="推荐排序">
-          <view
-            wx:for="{{feedSceneTabs}}"
-            wx:key="key"
-            class="home__scene-seg {{scene === item.key ? 'home__scene-seg--active' : ''}}"
-            hover-class="home__scene-seg--hover"
-            hover-stay-time="100"
-            data-key="{{item.key}}"
-            bindtap="onHomeSceneTap"
-          >
-            <text class="home__scene-label">{{item.label}}</text>
-          </view>
-        </view>
+      <feed-switch-bar wx:if="{{switching}}" />
+    </view>
+    <view wx:if="{{loading && !refreshing && list.length === 0 && !switching}}" class="home__loading" aria-label="内容加载中">
+      <view wx:for="{{[1,2]}}" wx:key="*this" class="home__placeholder">
+        <view class="home__placeholder-author"><view class="home__placeholder-avatar" /><view class="home__placeholder-name" /></view>
+        <view class="home__placeholder-title" /><view class="home__placeholder-line" /><view class="home__placeholder-line home__placeholder-line--short" />
       </view>
     </view>
-    <feed-switch-bar wx:if="{{switching}}" />
-  </view>
-
-  <feed-skeleton wx:if="{{loading && !refreshing && list.length === 0 && !switching}}" variant="home" />
-
-  <view wx:elif="{{errorType && list.length === 0}}" class="home__state">
-    <state-block
-      type="{{errorType}}"
-      variant="network"
-      title="{{stateTitle}}"
-      description="{{errorMessage}}"
-      actionText="{{stateActionText}}"
-      bind:action="onStateAction"
-    />
-  </view>
-
-  <view
-    wx:elif="{{!loading && !errorType && list.length === 0}}"
-    class="home__state feed-panel {{switching ? 'feed-panel--switching' : ''}}"
-  >
-    <state-block
-      type="empty"
-      variant="bulletin"
-      title="{{emptyTitle}}"
-      description="{{emptyDesc}}"
-      actionText="{{recommendationState === 'SEARCHING' ? '继续查找' : (recommendationState === 'EXHAUSTED' && canRevisit ? '再看已看内容' : '去发布')}}"
-      bind:action="onEmptyAction"
-    />
-  </view>
-
-  <view wx:else class="home__feed feed-panel content-reveal {{switching ? 'feed-panel--switching' : ''}}">
-    <view class="home__cards feed-panel__body">
-      <view
-        wx:for="{{list}}"
-        wx:key="contentId"
-        class="home__observed-card"
-        data-content-id="{{item.contentId}}"
-      >
-        <content-card
-          item="{{item}}"
-          data-content-id="{{item.contentId}}"
-          data-content-type="{{item.contentType}}"
-          showAuthor="{{true}}"
-          bind:cardtap="onCardTap"
-          bind:tapauthor="onCardAuthorTap"
-          bind:interactionchange="onCardInteractionChange"
-        />
+    <view wx:elif="{{errorType && list.length === 0}}" class="home__state">
+      <state-block type="{{errorType}}" variant="network" title="{{stateTitle}}" description="{{errorMessage}}" actionText="{{stateActionText}}" bind:action="onStateAction" />
+    </view>
+    <view wx:elif="{{!loading && !errorType && list.length === 0}}" class="home__state feed-panel {{switching ? 'feed-panel--switching' : ''}}">
+      <view class="home__empty">
+        <view class="home__empty-art" aria-hidden="true"><view class="home__empty-sheet"><view class="home__empty-line" /><view class="home__empty-line home__empty-line--short" /></view><view class="home__empty-spark" /></view>
+        <text class="home__empty-title">{{emptyTitle}}</text>
+        <text wx:if="{{emptyDesc}}" class="home__empty-desc">{{emptyDesc}}</text>
+        <button class="home__empty-action" hover-class="home__pressed" bindtap="onEmptyAction">{{recommendationState === 'SEARCHING' ? '继续查找' : (recommendationState === 'EXHAUSTED' && canRevisit ? '再看已看内容' : '去发布')}}</button>
       </view>
-      <view
-        wx:if="{{scene === 'recommend' && recommendationState === 'SEARCHING'}}"
-        class="home__recommend-state"
-      >
-        <text class="home__recommend-state-text">正在寻找更多内容</text>
-      </view>
-      <view
-        wx:elif="{{scene === 'recommend' && recommendationState === 'EXHAUSTED'}}"
-        class="home__recommend-state home__recommend-state--exhausted"
-      >
-        <text class="home__recommend-state-text">暂时没有新内容</text>
-        <view
-          wx:if="{{canRevisit}}"
-          class="home__recommend-revisit"
-          hover-class="home__recommend-revisit--hover"
-          bindtap="onStateAction"
-        >
-          <text>再看已看内容</text>
+    </view>
+    <view wx:else class="home__feed feed-panel {{switching ? 'feed-panel--switching' : ''}}">
+      <view class="home__cards feed-panel__body">
+        <view wx:for="{{list}}" wx:key="contentId" class="home__observed-card" data-content-id="{{item.contentId}}">
+          <home-feed-card item="{{item}}" data-content-id="{{item.contentId}}" data-content-type="{{item.contentType}}"
+            bind:cardtap="onCardTap" bind:tapauthor="onCardAuthorTap" bind:interactionchange="onCardInteractionChange"
+            bind:contentdeleted="onCardContentDeleted" />
+        </view>
+        <view wx:if="{{scene === 'recommend' && recommendationState === 'SEARCHING'}}" class="home__recommend-state"><text>正在寻找更多内容</text></view>
+        <view wx:elif="{{scene === 'recommend' && recommendationState === 'EXHAUSTED'}}" class="home__recommend-state">
+          <text>暂时没有新内容</text>
+          <view wx:if="{{canRevisit}}" class="home__recommend-revisit" bindtap="onStateAction" hover-class="home__pressed" role="button"><text>再看已看内容</text></view>
         </view>
       </view>
-    <page-list-footer
-      visible="{{list.length > 0 && !switching}}"
-      loading-more="{{loadingMore}}"
-      load-error="{{loadMoreError}}"
-      finished="{{finished}}"
-      bind:retry="onRetryLoadMore"
-    />
+      <page-list-footer visible="{{list.length > 0 && !switching}}" loading-more="{{loadingMore}}" load-error="{{loadMoreError}}" finished="{{finished}}" bind:retry="onRetryLoadMore" />
+    </view>
     <view class="home__safe-bottom" />
   </view>
-</view>
-
   <auth-intercept-modal />
 </view>

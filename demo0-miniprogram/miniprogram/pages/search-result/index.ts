@@ -65,6 +65,27 @@ function emptyAiSummary(keyword: string, filter: ContentTypeFilter): AiSummaryMo
   };
 }
 
+function filterDisplayLabel(filter: ContentTypeFilter): string {
+  if (filter === CONTENT_TYPE_LIFE) {
+    return '生活分区';
+  }
+  if (filter === CONTENT_TYPE_PROFESSIONAL) {
+    return '专业分区';
+  }
+  return '全部分区';
+}
+
+function buildSearchUrl(keyword: string, filter: ContentTypeFilter): string {
+  const encodedKeyword = encodeURIComponent(keyword);
+  let url = `${ROUTES.SEARCH}?keyword=${encodedKeyword}`;
+  if (filter === CONTENT_TYPE_LIFE) {
+    url += '&contentType=1';
+  } else if (filter === CONTENT_TYPE_PROFESSIONAL) {
+    url += '&contentType=2';
+  }
+  return url;
+}
+
 let resultPageToken = 0;
 
 Page({
@@ -72,6 +93,7 @@ Page({
     invalidKeyword: false,
     keyword: '',
     filter: CONTENT_TYPE_ALL as ContentTypeFilter,
+    filterLabel: '全部分区',
     list: [] as ContentCardModel[],
     switching: false,
     aiSummary: emptyAiSummary('', CONTENT_TYPE_ALL),
@@ -83,6 +105,7 @@ Page({
     errorMessage: '',
     stateTitle: '',
     stateActionText: '',
+    navBarTotal: 68,
     current: 1,
     pageSize: DEFAULT_PAGE_SIZE,
     loadMoreError: false,
@@ -97,6 +120,7 @@ Page({
       this.setData({
         invalidKeyword: true,
         loading: false,
+        filterLabel: filterDisplayLabel(filter),
         aiSummary: emptyAiSummary('', filter),
       });
       return;
@@ -105,6 +129,7 @@ Page({
       invalidKeyword: false,
       keyword,
       filter,
+      filterLabel: filterDisplayLabel(filter),
       aiSummary: aiSummaryLoading(keyword, filter),
     });
     void this.reloadAll(false, { filter });
@@ -135,7 +160,26 @@ Page({
   },
 
   onBackToSearch() {
-    wx.navigateBack();
+    const pages = getCurrentPages();
+    const previous = pages[pages.length - 2];
+    if (previous?.route === ROUTES.SEARCH.slice(1)) {
+      previous.setData({ inputValue: this.data.keyword, searchFilter: this.data.filter });
+      wx.navigateBack();
+      return;
+    }
+    const options = { url: buildSearchUrl(this.data.keyword, this.data.filter) };
+    if (pages.length > 1) {
+      wx.redirectTo(options);
+    } else {
+      wx.navigateTo(options);
+    }
+  },
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const totalHeight = Number(e.detail?.totalHeight);
+    if (Number.isFinite(totalHeight) && totalHeight > 0) {
+      this.setData({ navBarTotal: totalHeight });
+    }
   },
 
   onFilterChange(e: WechatMiniprogram.CustomEvent<{ value: ContentTypeFilter }>) {
@@ -147,6 +191,7 @@ Page({
     const hadContent = this.data.list.length > 0;
     this.setData({
       filter: next,
+      filterLabel: filterDisplayLabel(next),
       ...beginFeedTabSwitch(),
       ...(hadContent ? {} : { list: [] }),
     });

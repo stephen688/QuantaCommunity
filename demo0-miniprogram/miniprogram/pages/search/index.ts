@@ -1,6 +1,8 @@
 import {
+  CONTENT_TYPE_ALL,
   CONTENT_TYPE_LIFE,
   CONTENT_TYPE_PROFESSIONAL,
+  type ContentTypeFilter,
 } from '../../constants/content';
 import { ROUTES } from '../../constants/route';
 import { getContentDetail } from '../../services/content.service';
@@ -14,9 +16,26 @@ import type { SearchHotAlumni, SearchHotQuestion } from '../../types/search';
 import { feedFullScreenError } from '../../utils/feed-error';
 import { navigateToUserProfile } from '../../utils/user-profile-nav';
 
-function buildSearchResultUrl(keyword: string): string {
+const MAX_HOT_KEYWORDS = 6;
+const MAX_HOT_QUESTIONS = 3;
+const MAX_HOT_ALUMNI = 4;
+const DEFAULT_WINDOW_WIDTH = 375;
+const HISTORY_COLLAPSED_ROWS_RPX = 140;
+
+type HistoryTagRect = { height?: number } | null | undefined;
+
+type HistorySelectorQuery = {
+  select(selector: string): {
+    boundingClientRect(callback: (rect: HistoryTagRect) => void): {
+      exec(callback?: (rects: HistoryTagRect[]) => void): unknown;
+    };
+  };
+};
+
+function buildSearchResultUrl(keyword: string, filter: ContentTypeFilter): string {
   const k = encodeURIComponent(keyword);
-  return `${ROUTES.SEARCH_RESULT}?keyword=${k}`;
+  const scope = filter === CONTENT_TYPE_ALL ? '' : `&contentType=${filter}`;
+  return `${ROUTES.SEARCH_RESULT}?keyword=${k}${scope}`;
 }
 
 function buildDetailUrlByType(contentId: number, contentType: number): string {
@@ -32,6 +51,7 @@ function buildDetailUrlByType(contentId: number, contentType: number): string {
 Page({
   data: {
     inputValue: '',
+    searchFilter: CONTENT_TYPE_ALL as ContentTypeFilter,
     historyKeywords: [] as string[],
     historyLoading: true,
     historyErrorType: '' as ApiErrorType | '',
@@ -45,17 +65,63 @@ Page({
     showHotRecommend: false,
     hotHint: '',
     hotQuestionNavigating: false,
+    historyExpanded: false,
+    historyCanExpand: false,
+    historyCollapsedHeight: DEFAULT_WINDOW_WIDTH / 750 * HISTORY_COLLAPSED_ROWS_RPX,
+    statusBarHeight: 24,
+    navBarHeight: 44,
+    navBarTotal: 68,
+    navContentWidth: 250,
   },
 
-  onLoad() {
+  _historyRequestToken: 0,
+  _hasShown: false,
+
+  onLoad(query: Record<string, string | undefined> = {}) {
+    let keyword = (query.keyword || '').trim();
+    try { keyword = decodeURIComponent(keyword); } catch { /* Keep literal malformed input. */ }
+    const filter = query.contentType === '1' ? CONTENT_TYPE_LIFE
+      : query.contentType === '2' ? CONTENT_TYPE_PROFESSIONAL : CONTENT_TYPE_ALL;
+    this.setData({ inputValue: keyword, searchFilter: filter });
+    this.initSearchNavigation();
     void this.loadHistory();
     void this.loadHotRecommend();
+  },
+
+  onShow() {
+    // onLoad is followed by the first onShow; refresh only on a real return.
+    if (this._hasShown) {
+      void this.loadHistory(true);
+    }
+    this._hasShown = true;
   },
 
   onPullDownRefresh() {
     void Promise.all([this.loadHistory(true), this.loadHotRecommend()]).finally(() => {
       wx.stopPullDownRefresh();
     });
+  },
+
+  /** 与首页/关注页一致，给真实状态栏和原生胶囊留出空间。 */
+  initSearchNavigation() {
+    try {
+      const windowInfo = wx.getWindowInfo();
+      const statusBarHeight = windowInfo.statusBarHeight || 24;
+      const windowWidth = windowInfo.windowWidth || DEFAULT_WINDOW_WIDTH;
+      const capsule = wx.getMenuButtonBoundingClientRect();
+      const navBarHeight = capsule.height > 0
+        ? Math.max(44, capsule.height + Math.max(0, capsule.top - statusBarHeight) * 2)
+        : 44;
+      this.setData({
+        statusBarHeight,
+        navBarHeight,
+        navBarTotal: statusBarHeight + navBarHeight,
+        navContentWidth: Math.max(160, (capsule.left || windowWidth - 96) - 28),
+        historyCollapsedHeight: windowWidth / 750 * HISTORY_COLLAPSED_ROWS_RPX,
+      });
+    } catch {
+      // 旧基础库保留默认布局，不阻止搜索内容加载。
+    }
   },
 
   onSearchInput(e: WechatMiniprogram.CustomEvent<{ value?: string }>) {
@@ -68,7 +134,7 @@ Page({
       wx.showToast({ title: '请输入搜索关键词', icon: 'none' });
       return;
     }
-    wx.navigateTo({ url: buildSearchResultUrl(keyword) });
+    wx.navigateTo({ url: buildSearchResultUrl(keyword, this.data.searchFilter) });
   },
 
   onSearchClear() {
@@ -87,7 +153,8 @@ Page({
     if (!keyword) {
       return;
     }
-    wx.navigateTo({ url: buildSearchResultUrl(keyword) });
+    this.setData({ inputValue: keyword });
+    wx.navigateTo({ url: buildSearchResultUrl(keyword, this.data.searchFilter) });
   },
 
   onHotKeywordTap(e: WechatMiniprogram.TouchEvent) {
@@ -95,8 +162,8 @@ Page({
     if (!keyword) {
       return;
     }
-    this.setData({ lastHotKeyword: keyword });
-    wx.navigateTo({ url: buildSearchResultUrl(keyword) });
+    this.setData({ inputValue: keyword, lastHotKeyword: keyword });
+    wx.navigateTo({ url: buildSearchResultUrl(keyword, this.data.searchFilter) });
   },
 
   async onHotQuestionTap(e: WechatMiniprogram.TouchEvent) {
@@ -139,6 +206,56 @@ Page({
     void this.loadHistory(false);
   },
 
+  onToggleHistory() {
+    if (!this.data.historyCanExpand) {
+      return;
+    }
+    this.setData({ historyExpanded: !this.data.historyExpanded });
+  },
+
+  /** 在历史关键词渲染后测量自然高度，决定是否显示展开入口。 */
+  measureHistoryTags() {
+    if (!this.data.historyKeywords.length) {
+      this.setData({ historyCanExpand: false, historyExpanded: false });
+      return;
+    }
+
+    const pageWithQuery = this as unknown as {
+      createSelectorQuery?: () => HistorySelectorQuery;
+    };
+    let query: HistorySelectorQuery | undefined;
+    try {
+      query = typeof pageWithQuery.createSelectorQuery === 'function'
+        ? pageWithQuery.createSelectorQuery()
+        : typeof wx.createSelectorQuery === 'function'
+          ? wx.createSelectorQuery() as unknown as HistorySelectorQuery
+          : undefined;
+    } catch {
+      query = undefined;
+    }
+    if (!query) {
+      this.setData({ historyCanExpand: false, historyExpanded: false });
+      return;
+    }
+
+    try {
+      query
+        .select('.search-page__history-tags')
+        .boundingClientRect((rect) => {
+          const naturalHeight = Number(rect?.height ?? 0);
+          const canExpand = Number.isFinite(naturalHeight) &&
+            naturalHeight > Number(this.data.historyCollapsedHeight || 0) + 1;
+          this.setData({
+            historyCanExpand: canExpand,
+            ...(canExpand ? {} : { historyExpanded: false }),
+          });
+        })
+        .exec();
+    } catch {
+      this.setData({ historyCanExpand: false, historyExpanded: false });
+    }
+  },
+
   async onClearHistory() {
     const keywords = this.data.historyKeywords;
     if (!keywords.length) {
@@ -157,7 +274,12 @@ Page({
       wx.showToast({ title: res.message || '清空失败', icon: 'none' });
       return;
     }
-    this.setData({ historyKeywords: [] });
+    this._historyRequestToken += 1;
+    this.setData({
+      historyKeywords: [],
+      historyExpanded: false,
+      historyCanExpand: false,
+    });
   },
 
   async loadHotRecommend() {
@@ -174,14 +296,21 @@ Page({
         return;
       }
       const data = res.data;
+      const hotKeywords = Array.isArray(data.keywords)
+        ? data.keywords.slice(0, MAX_HOT_KEYWORDS)
+        : [];
+      const hotQuestions = Array.isArray(data.questions)
+        ? data.questions.slice(0, MAX_HOT_QUESTIONS)
+        : [];
+      const hotAlumni = Array.isArray(data.alumni)
+        ? data.alumni.slice(0, MAX_HOT_ALUMNI)
+        : [];
       const hasContent =
-        (data.keywords?.length ?? 0) > 0 ||
-        (data.questions?.length ?? 0) > 0 ||
-        (data.alumni?.length ?? 0) > 0;
+        hotKeywords.length > 0 || hotQuestions.length > 0 || hotAlumni.length > 0;
       this.setData({
-        hotKeywords: data.keywords ?? [],
-        hotQuestions: data.questions ?? [],
-        hotAlumni: data.alumni ?? [],
+        hotKeywords,
+        hotQuestions,
+        hotAlumni,
         showHotRecommend: hasContent,
         hotHint: '',
       });
@@ -197,6 +326,7 @@ Page({
   },
 
   async loadHistory(fromPullDown: boolean = false) {
+    const requestToken = ++this._historyRequestToken;
     if (!fromPullDown) {
       this.setData({
         historyLoading: true,
@@ -208,14 +338,21 @@ Page({
     }
     try {
       const res = await getSearchHistoryKeywords();
+      if (requestToken !== this._historyRequestToken) {
+        return;
+      }
       if (!res.ok) {
-        if (fromPullDown) {
+        const shouldRenderHistoryError = !fromPullDown ||
+          (this.data.historyLoading && !this.data.historyKeywords.length);
+        if (fromPullDown && !shouldRenderHistoryError) {
           wx.showToast({ title: res.message || '刷新失败', icon: 'none' });
         } else {
           const err = feedFullScreenError(res);
           this.setData({
             historyLoading: false,
             historyKeywords: [],
+            historyExpanded: false,
+            historyCanExpand: false,
             historyErrorType: err.errorType,
             historyStateTitle: err.stateTitle,
             historyErrorMessage: err.errorMessage,
@@ -225,18 +362,25 @@ Page({
         return;
       }
       const list = Array.isArray(res.data)
-        ? res.data.map((item) => String(item || '').trim()).filter(Boolean)
+        ? res.data.map((item) => String(item ?? '').trim()).filter(Boolean)
         : [];
       this.setData({
         historyKeywords: list,
+        historyExpanded: false,
+        historyCanExpand: false,
         historyLoading: false,
         historyErrorType: '',
         historyStateTitle: '',
         historyErrorMessage: '',
         historyStateActionText: '',
-      });
+      }, () => this.measureHistoryTags());
     } catch {
-      if (fromPullDown) {
+      if (requestToken !== this._historyRequestToken) {
+        return;
+      }
+      const shouldRenderHistoryError = !fromPullDown ||
+        (this.data.historyLoading && !this.data.historyKeywords.length);
+      if (fromPullDown && !shouldRenderHistoryError) {
         wx.showToast({ title: '刷新失败', icon: 'none' });
       } else {
         const err = feedFullScreenError({
@@ -247,6 +391,8 @@ Page({
         this.setData({
           historyLoading: false,
           historyKeywords: [],
+          historyExpanded: false,
+          historyCanExpand: false,
           historyErrorType: err.errorType,
           historyStateTitle: err.stateTitle,
           historyErrorMessage: err.errorMessage,

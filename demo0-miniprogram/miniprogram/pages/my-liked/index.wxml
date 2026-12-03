@@ -1,7 +1,12 @@
-<view class="ml">
+<view class="assets-page">
+  <view class="assets__navbar">
+    <quanta-navbar title="我的点赞" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
+<view class="assets__body ml">
   <feed-skeleton wx:if="{{loading && !refreshing && list.length === 0}}" variant="assets" />
 
-  <view wx:elif="{{errorType && list.length === 0}}" class="ml__state">
+  <view wx:elif="{{errorType && list.length === 0}}" class="ml__state assets__state">
     <state-block
       type="{{errorType}}"
       title="{{stateTitle}}"
@@ -11,13 +16,15 @@
     />
   </view>
 
-  <view wx:elif="{{!loading && !errorType && list.length === 0}}" class="ml__state">
+  <view wx:elif="{{!loading && !errorType && list.length === 0}}" class="ml__state assets__state">
     <state-block type="empty" variant="collect" title="还没有点赞内容" description="在首页或搜索里给喜欢的帖子点个赞吧" />
   </view>
 
   <view wx:else class="ml__feed content-reveal">
-    <view class="ml__cards">
+    <view class="ml__cards assets__cards">
       <content-card
+        theme="quanta"
+        layout="assets"
         wx:for="{{list}}"
         wx:key="contentId"
         item="{{item}}"
@@ -36,6 +43,7 @@
       finished="{{finished}}"
       bind:retry="onFooterRetry"
     />
-    <view class="ml__safe-bottom" />
+    <view class="ml__safe-bottom assets__safe-bottom" />
   </view>
+</view>
 </view>

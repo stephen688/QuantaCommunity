@@ -1,8 +1,9 @@
-<view class="cc card">
+<view class="cc card {{readingLayout ? 'cc--reading' : ''}}">
   <textarea
     class="cc__input"
     value="{{draft}}"
     placeholder="{{placeholder}}"
+    placeholder-class="cc__placeholder"
     maxlength="{{maxlength}}"
     disabled="{{disabled || submitting}}"
     focus="{{autoFocus}}"

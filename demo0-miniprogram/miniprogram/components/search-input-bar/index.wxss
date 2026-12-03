@@ -27,6 +27,10 @@
   box-shadow: 0 4rpx 20rpx rgba(30, 90, 76, 0.12);
 }
 
+.sib--readonly .sib__search--hover {
+  opacity: 0.88;
+}
+
 .sib__icon {
   width: 30rpx;
   height: 30rpx;
@@ -58,6 +62,22 @@
   line-height: 48rpx;
   font-size: 28rpx;
   color: var(--color-text-primary, #1f2329);
+}
+
+.sib__readonly-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-primary, #1f2329);
+  font-size: 28rpx;
+  line-height: 48rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sib__readonly-value--placeholder {
+  color: var(--color-text-tertiary, #8f959e);
+  font-size: 26rpx;
 }
 
 .sib__ph {
@@ -102,3 +122,36 @@
   color: var(--color-link, #5c6b62);
   font-weight: 500;
 }
+
+/* The search page opts in to the apricot Quanta treatment; default callers keep the rules above. */
+.sib--quanta .sib__search {
+  background-color: #fffaf4;
+  border-color: rgba(180, 83, 9, 0.08);
+  box-shadow: 0 4rpx 18rpx rgba(180, 83, 9, 0.06);
+}
+
+.sib--quanta .sib__search--focus {
+  border-color: rgba(180, 83, 9, 0.34);
+  box-shadow: 0 4rpx 20rpx rgba(180, 83, 9, 0.12);
+}
+
+.sib--quanta .sib__search--readonly {
+  background-color: #fffaf4;
+  border-color: #ffffff;
+  box-shadow: 0 3rpx 14rpx rgba(44, 53, 72, 0.04);
+}
+
+.sib--quanta .sib__cancel-text {
+  color: #b45309;
+}
+
+.sib--quanta.sib--readonly .sib__cancel-text {
+  color: #c94f00;
+  font-size: 27rpx;
+  font-weight: 400;
+}
+
+.sib--quanta.sib--readonly { padding: 23rpx 30rpx 15rpx; gap: 23rpx; }
+.sib--quanta.sib--readonly .sib__search { height: 84rpx; padding: 0 28rpx; gap: 21rpx; box-shadow: none; }
+.sib--quanta.sib--readonly .sib__readonly-value { font-size: 27rpx; line-height: 1.5; }
+.sib--quanta.sib--readonly .sib__cancel { padding: 0; min-width: 76rpx; height: 84rpx; display: flex; align-items: center; justify-content: center; }

@@ -20,6 +20,7 @@ function normalizeFilter(v: unknown): ContentTypeFilter {
 
 Component({
   properties: {
+    theme: { type: String, value: '' },
     value: {
       type: null,
       optionalTypes: [String, Number],

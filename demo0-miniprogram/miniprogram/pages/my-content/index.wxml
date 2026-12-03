@@ -1,5 +1,10 @@
-<view class="mc">
-  <view class="mc__tabs card">
+<view class="assets-page">
+  <view class="assets__navbar">
+    <quanta-navbar title="我的发布" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
+<view class="assets__body mc">
+  <view class="mc__tabs">
     <view
       class="mc__chip {{auditTab==='all' ? 'mc__chip--on' : ''}}"
       hover-class="mc__chip--hover"
@@ -30,7 +35,7 @@
 
   <feed-skeleton wx:if="{{loading && !refreshing && list.length === 0 && !switching}}" variant="assets" />
 
-  <view wx:elif="{{errorType && list.length === 0 && !switching}}" class="mc__state">
+  <view wx:elif="{{errorType && list.length === 0 && !switching}}" class="mc__state assets__state">
     <state-block
       type="{{errorType}}"
       title="{{stateTitle}}"
@@ -42,7 +47,7 @@
 
   <view
     wx:elif="{{!loading && !errorType && list.length === 0}}"
-    class="mc__state feed-panel {{switching ? 'feed-panel--switching' : ''}}"
+    class="mc__state assets__state feed-panel {{switching ? 'feed-panel--switching' : ''}}"
   >
     <state-block
       type="empty"
@@ -54,8 +59,10 @@
   </view>
 
   <view wx:else class="mc__feed feed-panel content-reveal {{switching ? 'feed-panel--switching' : ''}}">
-    <view class="mc__cards feed-panel__body">
+    <view class="mc__cards assets__cards feed-panel__body">
       <content-card
+        theme="quanta"
+        layout="assets"
         wx:for="{{list}}"
         wx:key="contentId"
         item="{{item}}"
@@ -75,6 +82,7 @@
       finished="{{finished}}"
       bind:retry="onFooterRetry"
     />
-    <view class="mc__safe-bottom" />
+    <view class="mc__safe-bottom assets__safe-bottom" />
   </view>
+</view>
 </view>

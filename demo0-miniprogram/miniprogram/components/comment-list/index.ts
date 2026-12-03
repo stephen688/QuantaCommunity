@@ -47,6 +47,7 @@ Component({
       value: false,
     },
     loadingMore: { type: Boolean, value: false },
+    initialLoadError: { type: Boolean, value: false },
     loadMoreError: { type: Boolean, value: false },
     finished: { type: Boolean, value: true },
     emptyTitle: { type: String, value: '暂无评论' },
@@ -71,19 +72,30 @@ Component({
       type: Number,
       value: 2,
     },
+    readingLayout: { type: Boolean, value: false },
+    /** 通知定向进入时使用；默认 0 保留普通列表行为。 */
+    focusCommentId: { type: Number, value: 0 },
+    /** 页面固定导航的避让高度；原生导航页面保持原来的 24px 间距。 */
+    focusTopOffset: { type: Number, value: 24 },
   },
   data: {
     rows: [] as Row[],
     expandedMap: {} as Record<string, boolean>,
     initialLoading: false,
     showEmpty: false,
+    showInitialError: false,
     showFooter: false,
+    lastFocusedComment: 0,
   },
   observers: {
+    focusCommentId() { this.applyRows(Array.isArray(this.data.items) ? this.data.items as CommentLike[] : []); },
     items(list: CommentLike[]) {
       this.applyRows(Array.isArray(list) ? list : []);
     },
     loading() {
+      this.applyVisibility();
+    },
+    initialLoadError() {
       this.applyVisibility();
     },
     footerVisible() {
@@ -99,19 +111,42 @@ Component({
   },
   methods: {
     applyRows(list: CommentLike[]) {
+      const focusedId = this.data.focusCommentId;
+      const expandedMap = { ...this.data.expandedMap };
+      if (focusedId > 0) list.forEach((item, index) => {
+        if (item.replies?.some(reply => reply.commentId === focusedId)) expandedMap[`c-${item.commentId || index}`] = true;
+      });
       const rows = list.map((it, idx) =>
-        enrich(it, idx, this.data.expandedMap, this.data.defaultReplyLimit, 0),
+        enrich(it, idx, expandedMap, this.data.defaultReplyLimit, 0),
       );
-      this.setData({ rows });
+      this.setData({ rows, expandedMap }, () => {
+        if (focusedId > 0) wx.nextTick(() => this.scrollToFocusedComment());
+      });
       this.applyVisibility();
+    },
+    /** 从组件节点取得真实位置，兼容生活详情与回答详情的不同头部高度。 */
+    scrollToFocusedComment() {
+      const id = this.data.focusCommentId;
+      if (!id || this.data.lastFocusedComment === id) return;
+      this.createSelectorQuery().select(`#cl-comment-${id}`).boundingClientRect()
+        .selectViewport().scrollOffset().exec(result => {
+          const rect = result[0] as WechatMiniprogram.BoundingClientRectCallbackResult | null;
+          const viewport = result[1] as WechatMiniprogram.ScrollOffsetCallbackResult | null;
+          if (!rect || !viewport) return;
+          this.setData({ lastFocusedComment: id });
+          const offset = Number(this.data.focusTopOffset);
+          const topOffset = Number.isFinite(offset) ? Math.max(0, offset) : 24;
+          wx.pageScrollTo({ scrollTop: Math.max(0, rect.top + viewport.scrollTop - topOffset), duration: 250 });
+        });
     },
     applyVisibility() {
       const list = this.data.rows;
       const loading = Boolean(this.data.loading);
       const initialLoading = loading && list.length === 0;
-      const showEmpty = !loading && list.length === 0;
+      const showInitialError = !loading && list.length === 0 && this.data.initialLoadError;
+      const showEmpty = !loading && list.length === 0 && !showInitialError;
       const showFooter = Boolean(this.data.footerVisible) && list.length > 0;
-      this.setData({ initialLoading, showEmpty, showFooter });
+      this.setData({ initialLoading, showEmpty, showInitialError, showFooter });
     },
     onLikeTap(e: { currentTarget?: { dataset?: { id?: unknown } } }) {
       const id = Number(e.currentTarget?.dataset?.id);
@@ -183,6 +218,12 @@ Component({
       if (!Number.isFinite(commentId)) {
         return;
       }
+      const row = this.data.rows.find((item) => item.commentId === commentId);
+      if (!row || row._replyLoading) {
+        return;
+      }
+      this.setData({ expandedMap: { ...this.data.expandedMap, [row._rowKey]: true } });
+      this.applyRows(Array.isArray(this.data.items) ? (this.data.items as CommentLike[]) : []);
       this.triggerEvent('loadreplies', { commentId });
     },
     onToggleReplies(e: {
@@ -265,6 +306,7 @@ function enrich(
   }
   return {
     ...it,
+    isBot: it.isBot === true,
     _rowKey,
     _displayName: name,
     _letter: letter,

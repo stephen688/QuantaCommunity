@@ -1,0 +1,43 @@
+<view class="post" bindtap="onCardTap">
+  <view class="post__header">
+    <view class="post__author" catchtap="onAuthorTap" hover-class="post__pressed" role="button" aria-label="查看{{item.authorName || '校友'}}的主页">
+      <image wx:if="{{item.authorAvatar && !avatarFailed}}" class="post__avatar" src="{{item.authorAvatar}}" mode="aspectFill" binderror="onAvatarError" lazy-load />
+      <view wx:else class="post__avatar post__avatar--fallback">{{avatarText}}</view>
+      <view class="post__identity">
+        <text class="post__name">{{item.authorName || '校友'}}</text>
+        <view class="post__meta">
+          <text wx:if="{{timeText}}" class="post__time">{{timeText}}</text>
+          <text class="post__type {{isLife ? 'post__type--life' : ''}}">{{typeLabel}}</text>
+        </view>
+      </view>
+    </view>
+    <view class="post__more" catchtap="onMoreTap" hover-class="post__pressed" role="button" aria-label="帖子操作">
+      <view /><view /><view />
+    </view>
+  </view>
+  <text wx:if="{{item.title}}" class="post__title">{{item.title}}</text>
+  <text wx:if="{{summary && (isPro || !item.title || !imageList.length)}}" class="post__summary">{{summary}}</text>
+  <view wx:if="{{imageList.length}}" class="post__photos {{imageList.length === 1 ? 'post__photos--single' : ''}}">
+    <view wx:for="{{imageList}}" wx:key="*this" wx:for-item="photo" wx:for-index="photoIndex" class="post__photo-wrap">
+      <image class="post__photo" src="{{photo}}" mode="aspectFill" lazy-load />
+      <text wx:if="{{extraImageCount && photoIndex === 1}}" class="post__photo-count">+{{extraImageCount}}</text>
+    </view>
+  </view>
+  <view wx:if="{{answerText}}" class="post__answer" catchtap="onCardTap" hover-class="post__pressed" role="button">
+    <text>{{answerText}}</text><view class="post__chevron" />
+  </view>
+  <view class="post__footer">
+    <view class="post__actions">
+      <view class="post__action {{item.liked ? 'post__action--liked' : ''}}" catchtap="onLikeTap" hover-class="post__pressed" role="button" aria-label="{{item.liked ? '取消点赞' : '点赞'}}，{{likeText}}个赞">
+        <image src="{{item.liked ? '/pages/home/components/feed-card/assets/like-active.svg' : '/pages/home/components/feed-card/assets/like.svg'}}" mode="aspectFit" />
+        <text>{{likeText}}</text>
+      </view>
+      <view class="post__action" catchtap="onCardTap" hover-class="post__pressed" role="button" aria-label="查看{{commentText}}条评论">
+        <image src="/pages/home/components/feed-card/assets/comment.svg" mode="aspectFit" /><text>{{commentText}}</text>
+      </view>
+    </view>
+    <view class="post__action post__bookmark" catchtap="onCollectTap" hover-class="post__pressed" role="button" aria-label="{{item.collected ? '取消收藏' : '收藏'}}，{{item.collectCount || 0}}人收藏">
+      <image src="{{item.collected ? '/pages/home/components/feed-card/assets/bookmark-active.svg' : '/pages/home/components/feed-card/assets/bookmark.svg'}}" mode="aspectFit" />
+    </view>
+  </view>
+</view>

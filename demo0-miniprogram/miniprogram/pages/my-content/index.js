@@ -24,6 +24,7 @@ function auditParamFromTab(tab) {
 }
 Page({
     data: {
+        navBarTotal: 91,
         auditTab: 'all',
         list: [],
         switching: false,
@@ -48,6 +49,20 @@ Page({
             this.setData({ auditTab: 'pending' });
         }
         void this.loadFirstPage();
+    },
+    onNavMetrics(e) {
+        const totalHeight = Number(e.detail?.totalHeight);
+        if (Number.isFinite(totalHeight) && totalHeight > 0) {
+            this.setData({ navBarTotal: totalHeight });
+        }
+    },
+    onBack() {
+        if (getCurrentPages().length > 1) {
+            wx.navigateBack();
+        }
+        else {
+            wx.switchTab({ url: route_1.ROUTES.MINE });
+        }
     },
     onShow() {
         (0, page_refresh_1.handleMineListPageOnShow)(this, () => {

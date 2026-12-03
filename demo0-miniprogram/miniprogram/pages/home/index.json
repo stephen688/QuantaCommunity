@@ -1,11 +1,13 @@
 {
-  "navigationBarTitleText": "首页",
+  "navigationBarTitleText": "Quanta 社区",
+  "navigationStyle": "custom",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F6F7F9",
   "enablePullDownRefresh": true,
   "backgroundTextStyle": "dark",
   "usingComponents": {
-    "feed-skeleton": "/components/feed-skeleton/index",
     "feed-switch-bar": "/components/feed-switch-bar/index",
-    "content-card": "/components/content-card/index",
+    "home-feed-card": "/pages/home/components/feed-card/index",
     "state-block": "/components/state-block/index",
     "page-list-footer": "/components/page-list-footer/index",
     "auth-intercept-modal": "/components/auth-intercept-modal/index"

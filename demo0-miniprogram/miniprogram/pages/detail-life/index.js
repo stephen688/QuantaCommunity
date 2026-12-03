@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const content_1 = require("../../constants/content");
+const notification_comment_focus_1 = require("../../utils/notification-comment-focus");
 const content_service_1 = require("../../services/content.service");
 const comment_service_1 = require("../../services/comment.service");
 const interaction_service_1 = require("../../services/interaction.service");
@@ -9,9 +10,12 @@ const real_name_service_1 = require("../../services/real-name.service");
 const detail_shared_1 = require("../../utils/detail-shared");
 const feed_error_1 = require("../../utils/feed-error");
 const report_flow_1 = require("../../utils/report-flow");
+const content_actions_1 = require("../../utils/content-actions");
 const route_1 = require("../../constants/route");
 const page_refresh_1 = require("../../utils/page-refresh");
 const user_profile_nav_1 = require("../../utils/user-profile-nav");
+const submission_service_1 = require("../../services/submission.service");
+const submission_1 = require("../../utils/submission");
 function detailErrorState(res) {
     if (res.errorType === 'server' && (0, detail_shared_1.isRealNameRequiredMessage)(res.message)) {
         return {
@@ -47,8 +51,10 @@ Page({
         commentLoading: false,
         commentLoadingMore: false,
         commentLoadMoreError: false,
+        commentInitialError: false,
         commentFinished: true,
         commentPageNum: 1,
+        focusedCommentId: 0,
         composerValue: '',
         composerSubmitting: false,
         replyPlaceholder: '友善评论，文明发言',
@@ -57,10 +63,16 @@ Page({
         replyTargetNick: '',
         contentDeleted: false,
         currentUserId: null,
+        pendingSubmissionMessage: '',
     },
     _commentLock: false,
     _replyTarget: null,
     _refreshSnapshot: (0, page_refresh_1.createPageRefreshSnapshot)(),
+    _pendingSubmission: null,
+    _submissionRestoreChecked: false,
+    _notificationFocus: null,
+    _commentResetEpoch: 0,
+    onUnload() { this._notificationFocus = null; this._commentResetEpoch++; },
     onLoad(query) {
         const id = (0, detail_shared_1.parseDetailContentId)(query.contentId);
         if (id === null) {
@@ -73,11 +85,18 @@ Page({
             return;
         }
         this.setData({ contentIdNum: id, invalidId: false, contentDeleted: false });
+        const commentId = (0, detail_shared_1.parseDetailContentId)(query.commentId);
+        this._notificationFocus = commentId ? { commentId, reply: query.reply === '1' } : null;
+        this._submissionRestoreChecked = false;
         void this.syncCurrentUser();
         void this.loadDetail(false);
+        void this.restorePendingSubmission();
     },
     onShow() {
         (0, page_refresh_1.handleDetailProfileRefreshOnShow)(this, () => this.applyProfileRefresh());
+        if (!this._submissionRestoreChecked && this.data.contentIdNum) {
+            void this.restorePendingSubmission();
+        }
     },
     async applyProfileRefresh() {
         await this.syncCurrentUser();
@@ -149,13 +168,14 @@ Page({
         if (!cid || !this.data.detail || this.data.typeMismatch) {
             return;
         }
+        const itemList = (0, content_actions_1.buildContentActionSheetItems)(this.data.detail.authorId);
         wx.showActionSheet({
-            itemList: ['举报内容', '删除内容'],
+            itemList,
             success: (sheet) => {
-                if (sheet.tapIndex === 0) {
+                if (itemList[sheet.tapIndex] === '举报帖子') {
                     void this.runContentReport(cid);
                 }
-                else if (sheet.tapIndex === 1) {
+                else if (itemList[sheet.tapIndex] === '删除帖子') {
                     this.confirmDeleteContent(cid);
                 }
             },
@@ -174,13 +194,17 @@ Page({
         wx.showToast({ title: '已提交', icon: 'success' });
     },
     confirmDeleteContent(contentId) {
+        if (this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+            !(0, content_actions_1.canDeleteContent)(this.data.detail?.authorId))
+            return;
         wx.showModal({
             title: '删除内容',
             content: '删除后不可恢复，确定删除该内容吗？',
             confirmText: '删除',
             confirmColor: '#e54d42',
             success: (modal) => {
-                if (!modal.confirm) {
+                if (!modal.confirm || this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+                    !(0, content_actions_1.canDeleteContent)(this.data.detail?.authorId)) {
                     return;
                 }
                 void (async () => {
@@ -288,10 +312,12 @@ Page({
         }
     },
     runCommentsReset(silent) {
+        const epoch = ++this._commentResetEpoch;
         const cid = this.data.contentIdNum;
         if (!cid || this.data.typeMismatch) {
             return Promise.resolve();
         }
+        this.setData({ commentInitialError: false });
         if (!silent) {
             this.setData({
                 commentPageNum: 1,
@@ -312,14 +338,16 @@ Page({
             contentId: cid,
             pageNum: 1,
             pageSize: detail_shared_1.DETAIL_COMMENT_PAGE_SIZE,
-        }).then((res) => {
+        }).then(async (res) => {
+            if (epoch !== this._commentResetEpoch)
+                return;
             if (!res.ok) {
                 if (!silent) {
                     wx.showToast({ title: res.message.slice(0, 14) || '评论加载失败', icon: 'none' });
-                    this.setData({ commentLoading: false, comments: [], commentFinished: true });
+                    this.setData({ commentLoading: false, comments: [], commentFinished: true, commentInitialError: true });
                 }
                 else {
-                    this.setData({ commentLoading: false });
+                    this.setData({ commentLoading: false, commentInitialError: this.data.comments.length === 0 });
                 }
                 return;
             }
@@ -331,6 +359,7 @@ Page({
                 commentFinished: finished,
                 commentPageNum: 1,
             });
+            await (0, notification_comment_focus_1.focusNotificationComment)(this, cid, content_1.CONTENT_TYPE_LIFE);
         });
     },
     async loadDetail(isRefresh) {
@@ -442,42 +471,190 @@ Page({
     async onComposerSubmit(e) {
         const cid = this.data.contentIdNum;
         const text = (e.detail?.content ?? this.data.composerValue).trim();
-        if (!cid || !text || this.data.composerSubmitting) {
+        if (!cid || this.data.composerSubmitting) {
             return;
         }
+        if (!text && !this._pendingSubmission) {
+            return;
+        }
+        this.setData({ composerSubmitting: true, pendingSubmissionMessage: '' });
         const verified = await (0, real_name_service_1.ensureRealNameVerified)({
             reason: '发表评论',
             description: '发表评论需先完成校友实名认证，审核通过后即可互动。',
         });
         if (!verified) {
+            this.setData({ composerSubmitting: false });
             return;
         }
-        this.setData({ composerSubmitting: true });
-        const payload = {
+        const nextPayload = {
             contentId: cid,
             content: text,
             mentionBot: e.detail?.mentionBot === true,
         };
         if (this._replyTarget) {
-            payload.parentId = this._replyTarget.parentId;
-            payload.replyCommentId = this._replyTarget.replyCommentId;
-            payload.replyUserId = this._replyTarget.replyUserId;
+            nextPayload.parentId = this._replyTarget.parentId;
+            nextPayload.replyCommentId = this._replyTarget.replyCommentId;
+            nextPayload.replyUserId = this._replyTarget.replyUserId;
         }
-        const res = await (0, comment_service_1.sendComment)(payload);
-        this.setData({ composerSubmitting: false });
-        if (!res.ok) {
-            wx.showToast({ title: res.message.slice(0, 14) || '发送失败', icon: 'none' });
+        try {
+            const contextKey = this.commentSubmissionContextKey(cid, nextPayload);
+            let prepared = this._pendingSubmission;
+            if (prepared && !(0, submission_1.isPendingSubmissionOwner)(prepared)) {
+                this._pendingSubmission = null;
+                wx.showToast({ title: '登录状态已变化，请重新提交', icon: 'none' });
+                return;
+            }
+            if (prepared && prepared.contextKey !== contextKey) {
+                prepared = null;
+            }
+            if (!prepared && !text) {
+                return;
+            }
+            if (!prepared) {
+                const result = await (0, submission_1.prepareSubmission)('comment-send', contextKey, nextPayload);
+                if (!result.ok) {
+                    wx.showToast({ title: result.message.slice(0, 14), icon: 'none' });
+                    return;
+                }
+                prepared = result.data;
+                this._pendingSubmission = prepared;
+            }
+            const sendCheck = (0, submission_1.validatePendingSubmissionForSend)(prepared);
+            if (!sendCheck.ok) {
+                if (sendCheck.errorType === 'expired') {
+                    (0, submission_1.clearPendingSubmission)(prepared);
+                }
+                this._pendingSubmission = null;
+                this.setData({ pendingSubmissionMessage: sendCheck.message });
+                wx.showToast({ title: sendCheck.message.slice(0, 14), icon: 'none' });
+                return;
+            }
+            if (String(prepared.payload.content || '').trim() !== text) {
+                const frozenContent = String(prepared.payload.content || '');
+                this.setData({
+                    composerValue: frozenContent,
+                    pendingSubmissionMessage: '存在未确认评论，请点击发送重试',
+                });
+                wx.showToast({ title: '存在未确认评论，请点击发送重试', icon: 'none' });
+                return;
+            }
+            const res = await (0, comment_service_1.sendComment)(prepared.payload, prepared.token);
+            if (!(0, submission_1.isPendingSubmissionOwner)(prepared)) {
+                this._pendingSubmission = null;
+                return;
+            }
+            if (!res.ok) {
+                this.showSubmissionError(res.message || '发送失败，请稍后重试', res.errorType, res.businessCode);
+                return;
+            }
+            (0, submission_1.clearPendingSubmission)(prepared);
+            this._pendingSubmission = null;
+            this._replyTarget = null;
+            this.setData({
+                composerValue: '',
+                replyPlaceholder: '友善评论，文明发言',
+                replyTargetNick: '',
+                composerVisible: false,
+                composerAutoFocus: false,
+                pendingSubmissionMessage: '',
+            });
+            wx.showToast({ title: '评论已提交审核', icon: 'success' });
+        }
+        finally {
+            this.setData({ composerSubmitting: false });
+        }
+    },
+    commentSubmissionContextKey(contentId, payload) {
+        return [
+            `comment:${contentId}`,
+            `answer:${payload.answerId ?? 0}`,
+            `parent:${payload.parentId ?? 0}`,
+            `reply:${payload.replyCommentId ?? 0}`,
+        ].join(':');
+    },
+    async restorePendingSubmission() {
+        const cid = this.data.contentIdNum;
+        if (!cid || this._pendingSubmission) {
             return;
         }
-        this._replyTarget = null;
+        const prefix = `comment:${cid}:answer:0:`;
+        const records = (0, submission_1.listPendingSubmissions)('comment-send', prefix);
+        this._submissionRestoreChecked = true;
+        if (records.length === 0) {
+            return;
+        }
+        const record = records[0];
+        if ((0, submission_1.isSubmissionExpired)(record)) {
+            (0, submission_1.clearPendingSubmission)(record);
+            wx.showToast({ title: '提交凭证已过期，请先核对发布记录', icon: 'none' });
+            return;
+        }
+        this._pendingSubmission = record;
+        const status = await (0, submission_service_1.querySubmissionStatus)('comment-send', record.token);
+        if (!(0, submission_1.isPendingSubmissionCurrent)(this._pendingSubmission, record)) {
+            if (this._pendingSubmission?.token === record.token) {
+                this._pendingSubmission = null;
+            }
+            return;
+        }
+        if (!status.ok) {
+            this.showPendingPrompt(record);
+            return;
+        }
+        if (status.data.status === 'SUCCEEDED' && status.data.data !== undefined) {
+            (0, submission_1.clearPendingSubmission)(record);
+            this._pendingSubmission = null;
+            wx.showToast({ title: '评论已提交审核', icon: 'success' });
+            void this.loadComments(true);
+            return;
+        }
+        if (status.data.status === 'EXPIRED') {
+            (0, submission_1.clearPendingSubmission)(record);
+            this._pendingSubmission = null;
+            wx.showToast({ title: '提交凭证已过期，请先核对发布记录', icon: 'none' });
+            return;
+        }
+        this.showPendingPrompt(record);
+    },
+    showPendingPrompt(record) {
+        this.restorePendingReplyTarget(record);
         this.setData({
-            composerValue: '',
-            replyPlaceholder: '友善评论，文明发言',
-            replyTargetNick: '',
-            composerVisible: false,
+            composerValue: record.payload.content || '',
+            composerVisible: true,
             composerAutoFocus: false,
+            pendingSubmissionMessage: '存在未确认评论，请点击发送重试',
         });
-        wx.showToast({ title: '评论已提交审核', icon: 'success' });
+        wx.showToast({ title: '存在未确认评论，请点击发送重试', icon: 'none' });
+    },
+    restorePendingReplyTarget(record) {
+        const parentId = Number(record.payload.parentId);
+        const replyCommentId = Number(record.payload.replyCommentId);
+        const replyUserId = Number(record.payload.replyUserId);
+        if (!Number.isFinite(parentId) ||
+            parentId <= 0 ||
+            !Number.isFinite(replyCommentId) ||
+            replyCommentId <= 0 ||
+            !Number.isFinite(replyUserId) ||
+            replyUserId <= 0) {
+            this._replyTarget = null;
+            this.setData({ replyPlaceholder: '友善评论，文明发言', replyTargetNick: '' });
+            return;
+        }
+        this._replyTarget = { parentId, replyCommentId, replyUserId };
+        const target = (0, detail_shared_1.findCommentInTree)(this.data.comments, replyCommentId);
+        const nick = target?.nickName?.trim() || '原评论';
+        this.setData({ replyPlaceholder: `回复 ${nick}：`, replyTargetNick: nick });
+    },
+    showSubmissionError(message, errorType, businessCode) {
+        if (errorType === 'submissionExpired' || businessCode === 400) {
+            const record = this._pendingSubmission;
+            if (record) {
+                (0, submission_1.clearPendingSubmission)(record);
+            }
+            this._pendingSubmission = null;
+        }
+        this.setData({ pendingSubmissionMessage: message });
+        wx.showToast({ title: message.slice(0, 14) || '发送失败', icon: 'none' });
     },
     async onDetailLike() {
         const cid = this.data.contentIdNum;
@@ -516,6 +693,9 @@ Page({
             this.setData({ composerAutoFocus: true });
         });
     },
+    onScrollToComments() {
+        wx.pageScrollTo({ selector: '#life-comments', duration: 240 });
+    },
     closeComposer() {
         this.setData({ composerVisible: false, composerAutoFocus: false });
     },
@@ -528,7 +708,7 @@ Page({
         });
     },
     onCommentRetry() {
-        void this.loadComments(false);
+        void this.loadComments(this.data.commentInitialError);
     },
     onCommentReply(e) {
         const commentId = e.detail?.commentId;
@@ -586,7 +766,11 @@ Page({
         if (!Number.isFinite(id) || !id) {
             return;
         }
-        const res = await (0, comment_service_1.likeComment)(id);
+        const current = (0, detail_shared_1.findCommentInTree)(this.data.comments, id);
+        if (!current) {
+            return;
+        }
+        const res = await (0, comment_service_1.likeComment)(id, current.liked !== true);
         if (!res.ok) {
             wx.showToast({ title: res.message.slice(0, 14) || '操作失败', icon: 'none' });
             return;

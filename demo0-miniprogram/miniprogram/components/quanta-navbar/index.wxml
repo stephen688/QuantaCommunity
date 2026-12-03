@@ -1,0 +1,23 @@
+<view
+  class="qnb {{variant === 'brand' ? 'qnb--brand' : ''}}"
+  style="height: {{totalHeight}}px; padding-top: {{statusBarHeight}}px;"
+>
+  <view class="qnb__content" style="height: {{navBarHeight}}px;">
+    <view wx:if="{{variant === 'brand'}}" class="qnb__brand" style="max-width: {{navContentWidth}}px;">
+      <image class="qnb__logo" src="/images/quanta-mark-ref.png" mode="aspectFill" aria-hidden="true" />
+      <text class="qnb__brand-name">{{title}}</text>
+    </view>
+    <block wx:else>
+    <view
+      class="qnb__back"
+      hover-class="qnb__back--hover"
+      bindtap="onBack"
+      role="button"
+      aria-label="返回"
+    >
+      <view class="qnb__back-icon" aria-hidden="true" />
+    </view>
+    <text class="qnb__title">{{title}}</text>
+    </block>
+  </view>
+</view>

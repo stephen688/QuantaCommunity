@@ -328,3 +328,44 @@
 .state__btn-hover {
   opacity: 0.85;
 }
+
+/* 错误态统一使用 Quanta 暖色插图和恢复操作，空态/完成态保留上面的原有图形。 */
+.state--error .state__icon-wrap {
+  width: 168rpx;
+  height: 140rpx;
+  margin-bottom: 20rpx;
+}
+
+.state__error-art {
+  display: block;
+  width: 168rpx;
+  height: 140rpx;
+}
+
+.state--error .state__title {
+  color: #20243a;
+  font-weight: 600;
+}
+
+.state--error .state__desc {
+  color: #747b8a;
+}
+
+.state--error .state__btn {
+  min-width: 188rpx;
+  height: 76rpx;
+  margin-top: 28rpx;
+  padding: 0 36rpx;
+  border: 1rpx solid #f5d8c2;
+  border-radius: 40rpx;
+  background: #fff0e4;
+  color: #b95319;
+  font-size: 27rpx;
+  font-weight: 500;
+  line-height: 76rpx;
+  box-sizing: border-box;
+}
+
+.state--error .state__btn::after {
+  border: 0;
+}

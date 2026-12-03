@@ -1,0 +1,12 @@
+{
+  "navigationStyle": "custom",
+  "navigationBarTitleText": "互动通知",
+  "backgroundColor": "#ffffff",
+  "backgroundTextStyle": "dark",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "state-block": "/components/state-block/index",
+    "page-list-footer": "/components/page-list-footer/index",
+    "auth-intercept-modal": "/components/auth-intercept-modal/index"
+  }
+}

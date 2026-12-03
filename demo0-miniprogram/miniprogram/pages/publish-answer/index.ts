@@ -3,6 +3,7 @@ import { getContentDetail, mapContentVOToDetail } from '../../services/content.s
 import { parseDetailContentId } from '../../utils/detail-shared';
 import { querySubmissionStatus } from '../../services/submission.service';
 import type { AnswerPublishPayload, AnswerVO } from '../../types/detail';
+import { ROUTES } from '../../constants/route';
 import {
   clearPendingSubmission,
   getPendingSubmission,
@@ -17,6 +18,8 @@ import {
 const MAX_LEN = 2000;
 
 type PageData = {
+  navBarTotal: number;
+  keyboardInset: number;
   invalid: boolean;
   questionId: number | null;
   questionTitle: string;
@@ -46,6 +49,8 @@ function decodeTitle(raw: string | undefined): string {
 
 Page({
   data: {
+    navBarTotal: 91,
+    keyboardInset: 0,
     invalid: false,
     questionId: null,
     questionTitle: '',
@@ -62,6 +67,30 @@ Page({
 
   _pendingSubmission: null as PendingSubmission<AnswerPublishPayload> | null,
   _submissionCompleted: false,
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const height = Number(e.detail?.totalHeight);
+    if (Number.isFinite(height) && height > 0) {
+      this.setData({ navBarTotal: height });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.HOME });
+    }
+  },
+
+  onKeyboardHeightChange(e: WechatMiniprogram.CustomEvent<{ height?: number }>) {
+    const height = Number(e.detail?.height);
+    this.setData({ keyboardInset: Number.isFinite(height) ? Math.max(0, height) : 0 });
+  },
+
+  onInputBlur() {
+    this.setData({ keyboardInset: 0 });
+  },
 
   onLoad(query: Record<string, string | undefined>) {
     const qid = parseDetailContentId(query.questionId);

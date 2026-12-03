@@ -45,6 +45,8 @@ import type { RequestFailure } from '../../utils/request';
 import { pickReportType } from '../../utils/report-flow';
 import { navigateToUserProfileFromEvent } from '../../utils/user-profile-nav';
 import { ROUTES } from '../../constants/route';
+import { CONTENT_TYPE_PROFESSIONAL } from '../../constants/content';
+import { focusNotificationComment, type PendingNotificationFocus } from '../../utils/notification-comment-focus';
 import { querySubmissionStatus } from '../../services/submission.service';
 import {
   clearPendingSubmission,
@@ -64,6 +66,7 @@ type ReplyTarget = {
 } | null;
 
 type PageData = {
+  navBarTotal: number;
   answerIdNum: number | null;
   questionIdNum: number | null;
   invalidParams: boolean;
@@ -78,10 +81,12 @@ type PageData = {
   otherAnswers: AnswerModel[];
   comments: CommentItemModel[];
   commentLoading: boolean;
+  commentInitialError: boolean;
   commentLoadingMore: boolean;
   commentLoadMoreError: boolean;
   commentFinished: boolean;
   commentPageNum: number;
+  focusedCommentId: number;
   composerValue: string;
   composerSubmitting: boolean;
   replyPlaceholder: string;
@@ -113,6 +118,7 @@ function detailErrorState(res: RequestFailure): {
 
 Page({
   data: {
+    navBarTotal: 91,
     answerIdNum: null,
     questionIdNum: null,
     invalidParams: false,
@@ -127,10 +133,12 @@ Page({
     otherAnswers: [],
     comments: [],
     commentLoading: false,
+    commentInitialError: false,
     commentLoadingMore: false,
     commentLoadMoreError: false,
     commentFinished: true,
     commentPageNum: 1,
+    focusedCommentId: 0,
     composerValue: '',
     composerSubmitting: false,
     replyPlaceholder: '友善评论，文明发言',
@@ -152,6 +160,25 @@ Page({
   _pendingFocusComment: false,
   _pendingSubmission: null as PendingSubmission<CommentAddDTO> | null,
   _submissionRestoreChecked: false,
+  _notificationFocus: null as PendingNotificationFocus | null,
+  _commentResetEpoch: 0,
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const height = Number(e.detail?.totalHeight);
+    if (Number.isFinite(height) && height > 0) {
+      this.setData({ navBarTotal: height });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.HOME });
+    }
+  },
+
+  onUnload() { this._notificationFocus = null; this._commentResetEpoch++; },
 
   onLoad(query: Record<string, string | undefined>) {
     const answerId = parseDetailContentId(query.answerId);
@@ -161,6 +188,8 @@ Page({
       return;
     }
     this._pendingFocusComment = query.focusComment === '1';
+    const commentId = parseDetailContentId(query.commentId);
+    this._notificationFocus = commentId ? { commentId, reply: query.reply === '1' } : null;
     this.setData({
       answerIdNum: answerId,
       questionIdNum: questionId,
@@ -423,11 +452,13 @@ Page({
   },
 
   runCommentsReset(silent: boolean): Promise<void> {
+    const epoch = ++this._commentResetEpoch;
     const qid = this.data.questionIdNum;
     const aid = this.data.answerIdNum;
     if (!qid || !aid) {
       return Promise.resolve();
     }
+    this.setData({ commentInitialError: false });
     if (!silent) {
       this.setData({
         commentPageNum: 1,
@@ -448,13 +479,14 @@ Page({
       answerId: aid,
       pageNum: 1,
       pageSize: DETAIL_COMMENT_PAGE_SIZE,
-    }).then((res) => {
+    }).then(async (res) => {
+      if (epoch !== this._commentResetEpoch) return;
       if (!res.ok) {
         if (!silent) {
           wx.showToast({ title: res.message.slice(0, 14) || '评论加载失败', icon: 'none' });
-          this.setData({ commentLoading: false, comments: [], commentFinished: true });
+          this.setData({ commentLoading: false, comments: [], commentFinished: true, commentInitialError: true });
         } else {
-          this.setData({ commentLoading: false });
+          this.setData({ commentLoading: false, commentInitialError: this.data.comments.length === 0 });
         }
         return;
       }
@@ -467,6 +499,7 @@ Page({
         commentPageNum: 1,
       });
       this.syncAnswerCommentCount();
+      await focusNotificationComment(this, qid, CONTENT_TYPE_PROFESSIONAL, aid);
     });
   },
 
@@ -760,7 +793,7 @@ Page({
   },
 
   onCommentRetry() {
-    void this.loadComments(false);
+    void this.loadComments(this.data.commentInitialError);
   },
 
   onCommentReply(e: WechatMiniprogram.CustomEvent<{ commentId?: number; userId?: number; nickName?: string }>) {

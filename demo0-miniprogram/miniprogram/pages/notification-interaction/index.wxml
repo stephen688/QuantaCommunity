@@ -1,0 +1,58 @@
+<view class="ni-page">
+  <view class="ni__navbar" style="padding-top: {{statusBarHeight}}px; height: {{navBarTotal}}px;">
+    <view class="ni__nav-inner" style="height: {{navBarHeight}}px;">
+      <view class="ni__back" bindtap="onBack" hover-class="ni__pressed" role="button" aria-label="返回消息中心"><view class="ni__back-chevron" /></view>
+      <text class="ni__title" style="max-width: {{navTitleWidth}}px; font-size: {{titleFontSize}}px;">{{title}}</text>
+    </view>
+  </view>
+  <view class="ni" style="padding-top: {{navBarTotal}}px;">
+    <view class="ni__toolbar {{category === 'comment' ? 'ni__toolbar--tabs' : ''}}">
+      <view wx:if="{{filters.length}}" class="ni__tabs" aria-label="评论通知筛选">
+        <view wx:for="{{filters}}" wx:key="key" class="ni__tab {{filter === item.key ? 'ni__tab--active' : ''}}" data-filter="{{item.key}}" bindtap="onFilterTap" role="button" aria-label="{{item.label}}">{{item.label}}</view>
+      </view>
+      <view class="ni__read-all {{!hasUnread || loading || readingAll ? 'ni__read-all--disabled' : ''}}" bindtap="onReadAll" role="button" aria-label="将当前分类全部标记已读" aria-disabled="{{!hasUnread || loading || readingAll}}">{{readingAll ? '处理中…' : '全部已读'}}</view>
+    </view>
+    <view wx:if="{{loading && !list.length}}" class="ni__skeleton">
+      <view wx:for="{{[1,2,3,4]}}" wx:key="*this" class="ni__skeleton-row"><view class="ni__skeleton-avatar" /><view class="ni__skeleton-copy"><view /><view /></view><view class="ni__skeleton-cover" /></view>
+    </view>
+    <view wx:elif="{{errorType && !list.length}}" class="ni__state"><state-block type="{{errorType}}" variant="network" title="{{stateTitle}}" description="{{errorMessage}}" actionText="{{stateActionText}}" bind:action="onStateAction" /></view>
+    <view wx:elif="{{!visibleList.length}}" class="ni__empty">
+      <image class="ni__empty-icon" src="/pages/notification/assets/envelope.svg" mode="aspectFit" aria-hidden="true" />
+      <text class="ni__empty-title">{{filter === 'mention' ? '暂无@你的消息' : category === 'like' ? '暂无点赞通知' : category === 'follow' ? '暂无新增关注' : '暂无评论通知'}}</text>
+      <text class="ni__empty-desc">{{filter === 'mention' ? '有人提到你时，会在这里提醒' : '新的互动消息会出现在这里'}}</text>
+      <view wx:if="{{list.length && !finished}}" class="ni__older" bindtap="onFooterRetry" role="button">{{loadingMore ? '加载中…' : '查看更早通知'}}</view>
+    </view>
+    <view wx:else class="ni__list">
+      <view wx:for="{{visibleList}}" wx:key="id" class="ni__row {{category === 'comment' ? 'ni__row--comment' : ''}}" data-id="{{item.id}}" bindtap="onItemTap" hover-class="ni__pressed" role="button" aria-label="{{item.actorName + '，' + item.eventText + '，' + item.timeText + (item.read ? '' : '，未读')}}">
+        <view class="ni__avatar-hit" catchtap="onActorTap" data-id="{{item.id}}" role="button" aria-label="{{'查看' + item.actorName + '的主页'}}">
+          <image wx:if="{{item.actorAvatar}}" class="ni__avatar" src="{{item.actorAvatar}}" mode="aspectFill" />
+          <view wx:else class="ni__avatar ni__avatar--fallback"><text>{{item.actorLetter}}</text></view>
+        </view>
+        <view class="ni__body">
+          <view class="ni__head {{category !== 'follow' ? 'ni__head--cover' : 'ni__head--follow'}}">
+            <view class="ni__name-line"><text class="ni__name" catchtap="onActorTap" data-id="{{item.id}}">{{item.actorName}}</text><view wx:if="{{!item.read}}" class="ni__unread-dot" aria-label="未读" /><text wx:if="{{category === 'comment' && item.actorIsAuthor}}" class="ni__author-tag">作者</text></view>
+            <view class="ni__meta"><text>{{item.eventText}}</text><text class="ni__meta-time"> · {{item.timeText}}</text></view>
+          </view>
+          <view wx:if="{{category === 'comment'}}" class="ni__comment-copy">
+            <text wx:if="{{item.commentText}}" class="ni__comment-text">{{item.commentText}}</text>
+            <text wx:elif="{{item.targetError}}" class="ni__unavailable">{{item.targetError}}</text>
+            <view wx:else class="ni__comment-placeholder" />
+          </view>
+          <view wx:if="{{item.quote && (category === 'comment' || item.type === 'LIKE_COMMENT')}}" class="ni__quote"><text>{{item.quote}}</text></view>
+          <view wx:if="{{category === 'comment' && item.target.commentId}}" class="ni__actions">
+            <view class="ni__action" catchtap="onReplyTap" data-id="{{item.id}}" role="button" aria-label="回复这条评论"><image src="/pages/notification-interaction/assets/reply.svg" mode="aspectFit" /><text>回复</text></view>
+            <view class="ni__action {{item.liked ? 'ni__action--liked' : ''}}" catchtap="onLikeTap" data-id="{{item.id}}" role="button" aria-label="{{item.liked ? '取消点赞' : '点赞这条评论'}}"><image src="/pages/notification-interaction/assets/{{item.liked ? 'heart-active' : 'heart'}}.svg" mode="aspectFit" /><text>{{item.liked ? '已赞' : '赞'}}</text></view>
+          </view>
+        </view>
+        <view wx:if="{{category === 'follow'}}" class="ni__follow {{item.isFollowed || item.isSelf ? 'ni__follow--done' : ''}}" catchtap="onFollowTap" data-id="{{item.id}}" role="button" aria-disabled="{{item.isFollowed || item.isSelf}}" aria-label="{{item.isFollowed ? '已互关' : '回关' + item.actorName}}">{{item.isSelf ? '本人' : item.isFollowed ? '已互关' : '回关'}}</view>
+        <view wx:else class="ni__cover" catchtap="onItemTap" data-id="{{item.id}}" role="button" aria-label="查看对应帖子或评论">
+          <image wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFill" /><view wx:else class="ni__cover-placeholder"><view /><view /><view /></view>
+        </view>
+      </view>
+    </view>
+    <page-list-footer wx:if="{{!finished || loadingMore || loadMoreError}}" visible="{{list.length > 0}}" loading-more="{{loadingMore}}" load-error="{{loadMoreError}}" finished="{{finished}}" bind:retry="onFooterRetry" />
+    <view wx:elif="{{visibleList.length}}" class="ni__end"><view /><text>没有更多通知了</text><view /></view>
+    <view class="ni__safe-bottom" />
+  </view>
+  <auth-intercept-modal />
+</view>

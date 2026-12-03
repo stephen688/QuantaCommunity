@@ -11,6 +11,7 @@ const content_card_list_1 = require("../../utils/content-card-list");
 const content_card_navigate_1 = require("../../utils/content-card-navigate");
 Page({
     data: {
+        navBarTotal: 91,
         list: [],
         loading: true,
         refreshing: false,
@@ -29,6 +30,20 @@ Page({
     _refreshSnapshot: (0, page_refresh_1.createPageRefreshSnapshot)(),
     onLoad() {
         void this.loadFirstPage();
+    },
+    onNavMetrics(e) {
+        const totalHeight = Number(e.detail?.totalHeight);
+        if (Number.isFinite(totalHeight) && totalHeight > 0) {
+            this.setData({ navBarTotal: totalHeight });
+        }
+    },
+    onBack() {
+        if (getCurrentPages().length > 1) {
+            wx.navigateBack();
+        }
+        else {
+            wx.switchTab({ url: route_1.ROUTES.MINE });
+        }
     },
     onShow() {
         (0, page_refresh_1.handleMineListPageOnShow)(this, () => {

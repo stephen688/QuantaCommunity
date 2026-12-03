@@ -361,3 +361,40 @@
   font-size: 24rpx;
   color: var(--color-danger, #c43d3d);
 }
+
+/* 生活详情阅读布局：以轻分隔组织讨论，保留回复正文的宽度。 */
+.cl--reading {
+  --color-brand: #c94f00; --color-cta: #ff6700; --color-link: #c94f00;
+  --color-text-primary: #20243a; --color-text-secondary: #747b8a; --color-divider: #edf0f5;
+  gap: 0; padding-bottom: 12rpx;
+}
+.cl--reading .cl__list { gap: 0; padding: 0 28rpx; }
+.cl--reading .cl__item { padding: 28rpx 0; gap: 16rpx; border: 0; border-radius: 0; background: transparent; }
+.cl--reading .cl__item + .cl__item { border-top: 1rpx solid var(--color-divider); }
+.cl--reading .cl__avatar { display: block; width: 64rpx; height: 64rpx; }
+.cl--reading .cl__avatar--ph { display: flex; }
+.cl--reading .cl__head { margin-bottom: 12rpx; }
+.cl--reading .cl__name--link { color: #575f70; }
+.cl--reading .cl__like-img { display: block; width: 30rpx; height: 30rpx; }
+.cl--reading .cl__content { font-size: 30rpx; line-height: 1.8; white-space: pre-wrap; }
+.cl--reading .cl__foot { margin-top: 4rpx; gap: 16rpx; }
+.cl--reading .cl__reply,
+.cl--reading .cl__reply-foot-link { min-height: 72rpx; display: flex; align-items: center; padding: 0 20rpx 0 0; font-size: 24rpx; }
+.cl--reading .cl__like { min-height: 72rpx; padding: 0 12rpx; }
+.cl--reading .cl__replies { margin: 8rpx 0 0; padding: 20rpx 16rpx; gap: 0; background: #f6f7f9; border: 0; border-radius: 16rpx; }
+.cl--reading .cl__reply-row + .cl__reply-row { padding-top: 20rpx; margin-top: 12rpx; border-top: 1rpx solid var(--color-divider); }
+.cl--reading .cl__reply-avatar { display: block; width: 44rpx; height: 44rpx; }
+.cl--reading .cl__reply-avatar--ph { display: flex; }
+.cl--reading .cl__reply-meta { gap: 6rpx 8rpx; margin-bottom: 10rpx; }
+.cl--reading .cl__reply-author,
+.cl--reading .cl__reply-to-name { max-width: 100%; word-break: break-word; }
+.cl--reading .cl__reply-time { margin-left: 0; }
+.cl--reading .cl__reply-body { font-size: 28rpx; line-height: 1.8; white-space: pre-wrap; }
+.cl--reading .cl__reply-foot { margin-top: 0; }
+.cl--reading .cl__toggle { gap: 16rpx; min-height: 88rpx; margin-top: 0; }
+.cl--reading .cl__toggle-text { color: var(--color-brand); font-weight: 500; }
+.cl__toggle-chevron { width: 12rpx; height: 12rpx; margin-top: -6rpx; border-right: 2rpx solid var(--color-brand); border-bottom: 2rpx solid var(--color-brand); transform: rotate(45deg); }
+.cl__toggle-chevron--up { margin-top: 6rpx; transform: rotate(225deg); }
+.cl--reading .cl__reply-err { min-height: 88rpx; }
+.cl__item--focused, .cl--reading .cl__item--focused { background: #fff4e9; border-radius: 12rpx; }
+.cl__reply-row--focused { background: #fff0e0; border-radius: 10rpx; }

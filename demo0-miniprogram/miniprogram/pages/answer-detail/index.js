@@ -10,6 +10,10 @@ const feed_error_1 = require("../../utils/feed-error");
 const report_flow_1 = require("../../utils/report-flow");
 const user_profile_nav_1 = require("../../utils/user-profile-nav");
 const route_1 = require("../../constants/route");
+const content_1 = require("../../constants/content");
+const notification_comment_focus_1 = require("../../utils/notification-comment-focus");
+const submission_service_1 = require("../../services/submission.service");
+const submission_1 = require("../../utils/submission");
 function detailErrorState(res) {
     const f = (0, feed_error_1.feedFullScreenError)(res);
     return {
@@ -21,6 +25,7 @@ function detailErrorState(res) {
 }
 Page({
     data: {
+        navBarTotal: 91,
         answerIdNum: null,
         questionIdNum: null,
         invalidParams: false,
@@ -35,10 +40,12 @@ Page({
         otherAnswers: [],
         comments: [],
         commentLoading: false,
+        commentInitialError: false,
         commentLoadingMore: false,
         commentLoadMoreError: false,
         commentFinished: true,
         commentPageNum: 1,
+        focusedCommentId: 0,
         composerValue: '',
         composerSubmitting: false,
         replyPlaceholder: '友善评论，文明发言',
@@ -50,12 +57,32 @@ Page({
         currentUserId: null,
         isQuestionAuthor: false,
         acceptingAnswerId: null,
+        pendingSubmissionMessage: '',
     },
     _commentLock: false,
     _replyTarget: null,
     _pageHasShown: false,
     _refreshSnapshot: (0, page_refresh_1.createPageRefreshSnapshot)(),
     _pendingFocusComment: false,
+    _pendingSubmission: null,
+    _submissionRestoreChecked: false,
+    _notificationFocus: null,
+    _commentResetEpoch: 0,
+    onNavMetrics(e) {
+        const height = Number(e.detail?.totalHeight);
+        if (Number.isFinite(height) && height > 0) {
+            this.setData({ navBarTotal: height });
+        }
+    },
+    onBack() {
+        if (getCurrentPages().length > 1) {
+            wx.navigateBack();
+        }
+        else {
+            wx.switchTab({ url: route_1.ROUTES.HOME });
+        }
+    },
+    onUnload() { this._notificationFocus = null; this._commentResetEpoch++; },
     onLoad(query) {
         const answerId = (0, detail_shared_1.parseDetailContentId)(query.answerId);
         const questionId = (0, detail_shared_1.parseDetailContentId)(query.questionId);
@@ -64,6 +91,8 @@ Page({
             return;
         }
         this._pendingFocusComment = query.focusComment === '1';
+        const commentId = (0, detail_shared_1.parseDetailContentId)(query.commentId);
+        this._notificationFocus = commentId ? { commentId, reply: query.reply === '1' } : null;
         this.setData({
             answerIdNum: answerId,
             questionIdNum: questionId,
@@ -72,6 +101,8 @@ Page({
         });
         void this.syncQuestionAuthor();
         void this.loadPage(false);
+        this._submissionRestoreChecked = false;
+        void this.restorePendingSubmission();
     },
     onShow() {
         if (!this._pageHasShown) {
@@ -86,6 +117,9 @@ Page({
         }
         if (this.data.loading && !this.data.questionDetail) {
             return;
+        }
+        if (!this._submissionRestoreChecked) {
+            void this.restorePendingSubmission();
         }
         void this.syncQuestionAuthor();
         void this.loadPage(true);
@@ -304,11 +338,13 @@ Page({
         }
     },
     runCommentsReset(silent) {
+        const epoch = ++this._commentResetEpoch;
         const qid = this.data.questionIdNum;
         const aid = this.data.answerIdNum;
         if (!qid || !aid) {
             return Promise.resolve();
         }
+        this.setData({ commentInitialError: false });
         if (!silent) {
             this.setData({
                 commentPageNum: 1,
@@ -330,14 +366,16 @@ Page({
             answerId: aid,
             pageNum: 1,
             pageSize: detail_shared_1.DETAIL_COMMENT_PAGE_SIZE,
-        }).then((res) => {
+        }).then(async (res) => {
+            if (epoch !== this._commentResetEpoch)
+                return;
             if (!res.ok) {
                 if (!silent) {
                     wx.showToast({ title: res.message.slice(0, 14) || '评论加载失败', icon: 'none' });
-                    this.setData({ commentLoading: false, comments: [], commentFinished: true });
+                    this.setData({ commentLoading: false, comments: [], commentFinished: true, commentInitialError: true });
                 }
                 else {
-                    this.setData({ commentLoading: false });
+                    this.setData({ commentLoading: false, commentInitialError: this.data.comments.length === 0 });
                 }
                 return;
             }
@@ -350,6 +388,7 @@ Page({
                 commentPageNum: 1,
             });
             this.syncAnswerCommentCount();
+            await (0, notification_comment_focus_1.focusNotificationComment)(this, qid, content_1.CONTENT_TYPE_PROFESSIONAL, aid);
         });
     },
     async loadComments(reset) {
@@ -397,7 +436,10 @@ Page({
         const qid = this.data.questionIdNum;
         const aid = this.data.answerIdNum;
         const text = (e.detail?.content ?? this.data.composerValue).trim();
-        if (!qid || !aid || !text || this.data.composerSubmitting) {
+        if (!qid || !aid || this.data.composerSubmitting) {
+            return;
+        }
+        if (!text && !this._pendingSubmission) {
             return;
         }
         this.setData({ composerSubmitting: true });
@@ -412,21 +454,166 @@ Page({
             payload.replyCommentId = this._replyTarget.replyCommentId;
             payload.replyUserId = this._replyTarget.replyUserId;
         }
-        const res = await (0, comment_service_1.sendComment)(payload);
-        this.setData({ composerSubmitting: false });
-        if (!res.ok) {
-            wx.showToast({ title: res.message.slice(0, 14) || '发送失败', icon: 'none' });
+        try {
+            const contextKey = this.commentSubmissionContextKey(qid, aid, payload);
+            let prepared = this._pendingSubmission;
+            if (prepared && !(0, submission_1.isPendingSubmissionOwner)(prepared)) {
+                this._pendingSubmission = null;
+                wx.showToast({ title: '登录状态已变化，请重新提交', icon: 'none' });
+                return;
+            }
+            if (prepared && prepared.contextKey !== contextKey) {
+                prepared = null;
+            }
+            if (!prepared && !text) {
+                return;
+            }
+            if (!prepared) {
+                const result = await (0, submission_1.prepareSubmission)('comment-send', contextKey, payload);
+                if (!result.ok) {
+                    wx.showToast({ title: result.message.slice(0, 14), icon: 'none' });
+                    return;
+                }
+                prepared = result.data;
+                this._pendingSubmission = prepared;
+            }
+            const sendCheck = (0, submission_1.validatePendingSubmissionForSend)(prepared);
+            if (!sendCheck.ok) {
+                if (sendCheck.errorType === 'expired') {
+                    (0, submission_1.clearPendingSubmission)(prepared);
+                }
+                this._pendingSubmission = null;
+                this.setData({ pendingSubmissionMessage: sendCheck.message });
+                wx.showToast({ title: sendCheck.message.slice(0, 14), icon: 'none' });
+                return;
+            }
+            if (String(prepared.payload.content || '').trim() !== text) {
+                const frozenContent = String(prepared.payload.content || '');
+                this.setData({
+                    composerValue: frozenContent,
+                    pendingSubmissionMessage: '存在未确认评论，请点击发送重试',
+                });
+                wx.showToast({ title: '存在未确认评论，请点击发送重试', icon: 'none' });
+                return;
+            }
+            const res = await (0, comment_service_1.sendComment)(prepared.payload, prepared.token);
+            if (!(0, submission_1.isPendingSubmissionOwner)(prepared)) {
+                this._pendingSubmission = null;
+                return;
+            }
+            if (!res.ok) {
+                this.showSubmissionError(res.message || '发送失败，请稍后重试', res.errorType, res.businessCode);
+                return;
+            }
+            (0, submission_1.clearPendingSubmission)(prepared);
+            this._pendingSubmission = null;
+            this._replyTarget = null;
+            this.setData({
+                composerValue: '',
+                replyPlaceholder: '友善评论，文明发言',
+                replyTargetNick: '',
+                composerVisible: false,
+                composerAutoFocus: false,
+                pendingSubmissionMessage: '',
+            });
+            wx.showToast({ title: '评论已提交审核', icon: 'success' });
+        }
+        finally {
+            this.setData({ composerSubmitting: false });
+        }
+    },
+    commentSubmissionContextKey(contentId, answerId, payload) {
+        return [
+            `comment:${contentId}`,
+            `answer:${answerId}`,
+            `parent:${payload.parentId ?? 0}`,
+            `reply:${payload.replyCommentId ?? 0}`,
+        ].join(':');
+    },
+    async restorePendingSubmission() {
+        const qid = this.data.questionIdNum;
+        const aid = this.data.answerIdNum;
+        if (!qid || !aid || this._pendingSubmission) {
             return;
         }
-        this._replyTarget = null;
+        const prefix = `comment:${qid}:answer:${aid}:`;
+        const records = (0, submission_1.listPendingSubmissions)('comment-send', prefix);
+        this._submissionRestoreChecked = true;
+        if (records.length === 0) {
+            return;
+        }
+        const record = records[0];
+        if ((0, submission_1.isSubmissionExpired)(record)) {
+            (0, submission_1.clearPendingSubmission)(record);
+            wx.showToast({ title: '提交凭证已过期，请先核对发布记录', icon: 'none' });
+            return;
+        }
+        this._pendingSubmission = record;
+        const status = await (0, submission_service_1.querySubmissionStatus)('comment-send', record.token);
+        if (!(0, submission_1.isPendingSubmissionCurrent)(this._pendingSubmission, record)) {
+            if (this._pendingSubmission?.token === record.token) {
+                this._pendingSubmission = null;
+            }
+            return;
+        }
+        if (!status.ok) {
+            this.showPendingPrompt(record);
+            return;
+        }
+        if (status.data.status === 'SUCCEEDED' && status.data.data !== undefined) {
+            (0, submission_1.clearPendingSubmission)(record);
+            this._pendingSubmission = null;
+            wx.showToast({ title: '评论已提交审核', icon: 'success' });
+            void this.runCommentsReset(true);
+            return;
+        }
+        if (status.data.status === 'EXPIRED') {
+            (0, submission_1.clearPendingSubmission)(record);
+            this._pendingSubmission = null;
+            wx.showToast({ title: '提交凭证已过期，请先核对发布记录', icon: 'none' });
+            return;
+        }
+        this.showPendingPrompt(record);
+    },
+    showPendingPrompt(record) {
+        this.restorePendingReplyTarget(record);
         this.setData({
-            composerValue: '',
-            replyPlaceholder: '友善评论，文明发言',
-            replyTargetNick: '',
-            composerVisible: false,
+            composerValue: record.payload.content || '',
+            composerVisible: true,
             composerAutoFocus: false,
+            pendingSubmissionMessage: '存在未确认评论，请点击发送重试',
         });
-        wx.showToast({ title: '评论已提交审核', icon: 'success' });
+        wx.showToast({ title: '存在未确认评论，请点击发送重试', icon: 'none' });
+    },
+    restorePendingReplyTarget(record) {
+        const parentId = Number(record.payload.parentId);
+        const replyCommentId = Number(record.payload.replyCommentId);
+        const replyUserId = Number(record.payload.replyUserId);
+        if (!Number.isFinite(parentId) ||
+            parentId <= 0 ||
+            !Number.isFinite(replyCommentId) ||
+            replyCommentId <= 0 ||
+            !Number.isFinite(replyUserId) ||
+            replyUserId <= 0) {
+            this._replyTarget = null;
+            this.setData({ replyPlaceholder: '友善评论，文明发言', replyTargetNick: '' });
+            return;
+        }
+        this._replyTarget = { parentId, replyCommentId, replyUserId };
+        const target = (0, detail_shared_1.findCommentInTree)(this.data.comments, replyCommentId);
+        const nick = target?.nickName?.trim() || '原评论';
+        this.setData({ replyPlaceholder: `回复 ${nick}：`, replyTargetNick: nick });
+    },
+    showSubmissionError(message, errorType, businessCode) {
+        if (errorType === 'submissionExpired' || businessCode === 400) {
+            const record = this._pendingSubmission;
+            if (record) {
+                (0, submission_1.clearPendingSubmission)(record);
+            }
+            this._pendingSubmission = null;
+        }
+        this.setData({ pendingSubmissionMessage: message });
+        wx.showToast({ title: message.slice(0, 14) || '发送失败', icon: 'none' });
     },
     syncAnswerCommentCount() {
         const pinned = this.data.pinnedAnswer;
@@ -457,7 +644,7 @@ Page({
             return;
         }
         this.setData({ answerLikeLoading: true });
-        const res = await (0, answer_service_1.likeAnswer)(aid);
+        const res = await (0, answer_service_1.likeAnswer)(aid, pinned.liked !== true);
         this.setData({ answerLikeLoading: false });
         if (!res.ok) {
             wx.showToast({ title: res.message.slice(0, 14) || '操作失败', icon: 'none' });
@@ -475,7 +662,7 @@ Page({
         });
     },
     onCommentRetry() {
-        void this.loadComments(false);
+        void this.loadComments(this.data.commentInitialError);
     },
     onCommentReply(e) {
         const commentId = e.detail?.commentId;
@@ -503,7 +690,11 @@ Page({
         if (!Number.isFinite(id) || !id) {
             return;
         }
-        const res = await (0, comment_service_1.likeComment)(id);
+        const current = (0, detail_shared_1.findCommentInTree)(this.data.comments, id);
+        if (!current) {
+            return;
+        }
+        const res = await (0, comment_service_1.likeComment)(id, current.liked !== true);
         if (!res.ok) {
             wx.showToast({ title: res.message.slice(0, 14) || '操作失败', icon: 'none' });
             return;

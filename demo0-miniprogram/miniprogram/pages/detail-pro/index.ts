@@ -26,6 +26,7 @@ import {
 import { feedFullScreenError } from '../../utils/feed-error';
 import type { RequestFailure } from '../../utils/request';
 import { pickReportType } from '../../utils/report-flow';
+import { buildContentActionSheetItems, canDeleteContent } from '../../utils/content-actions';
 import { ROUTES } from '../../constants/route';
 import {
   createPageRefreshSnapshot,
@@ -35,6 +36,7 @@ import {
 import { navigateToUserProfileFromEvent } from '../../utils/user-profile-nav';
 
 type PageData = {
+  navBarTotal: number;
   contentIdNum: number | null;
   detail: ContentDetailModel | null;
   typeMismatch: boolean;
@@ -95,6 +97,7 @@ function mapAnswers(list: AnswerVO[] | null | undefined): AnswerModel[] {
 
 Page({
   data: {
+    navBarTotal: 91,
     contentIdNum: null,
     detail: null,
     typeMismatch: false,
@@ -119,6 +122,21 @@ Page({
   _answerLikeInFlight: new Set<number>(),
   _pageHasShown: false,
   _refreshSnapshot: createPageRefreshSnapshot() as PageRefreshSnapshot,
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const height = Number(e.detail?.totalHeight);
+    if (Number.isFinite(height) && height > 0) {
+      this.setData({ navBarTotal: height });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.HOME });
+    }
+  },
 
   onLoad(query: Record<string, string | undefined>) {
     const id = parseDetailContentId(query.contentId);
@@ -239,12 +257,13 @@ Page({
     if (!cid || !this.data.detail || this.data.typeMismatch) {
       return;
     }
+    const itemList = buildContentActionSheetItems(this.data.detail.authorId);
     wx.showActionSheet({
-      itemList: ['举报内容', '删除内容'],
+      itemList,
       success: (sheet) => {
-        if (sheet.tapIndex === 0) {
+        if (itemList[sheet.tapIndex] === '举报帖子') {
           void this.runContentReport(cid);
-        } else if (sheet.tapIndex === 1) {
+        } else if (itemList[sheet.tapIndex] === '删除帖子') {
           this.confirmDeleteContent(cid);
         }
       },
@@ -265,13 +284,16 @@ Page({
   },
 
   confirmDeleteContent(contentId: number) {
+    if (this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+      !canDeleteContent(this.data.detail?.authorId)) return;
     wx.showModal({
       title: '删除内容',
       content: '删除后不可恢复，确定删除该内容吗？',
       confirmText: '删除',
       confirmColor: '#e54d42',
       success: (modal) => {
-        if (!modal.confirm) {
+        if (!modal.confirm || this.data.typeMismatch || this.data.contentIdNum !== contentId ||
+          !canDeleteContent(this.data.detail?.authorId)) {
           return;
         }
         void (async () => {

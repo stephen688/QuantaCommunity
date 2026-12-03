@@ -1,5 +1,7 @@
 {
   "navigationBarTitleText": "生活详情",
+  "navigationBarBackgroundColor": "#fffaf7",
+  "backgroundColor": "#f6f7f9",
   "enablePullDownRefresh": true,
   "backgroundTextStyle": "dark",
   "usingComponents": {

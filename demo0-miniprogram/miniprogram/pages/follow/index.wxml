@@ -1,58 +1,52 @@
-<view class="follow">
-  <view class="follow__head">关注动态</view>
-  <content-type-tabs value="{{filter}}" bindchange="onFilterChange" />
-  <view class="follow__switch-slot">
-    <feed-switch-bar wx:if="{{switching}}" />
-  </view>
-
-  <feed-skeleton wx:if="{{loading && !refreshing && list.length === 0 && !switching}}" variant="follow" />
-
-  <view wx:elif="{{errorType && list.length === 0 && !switching}}" class="follow__state">
-    <state-block
-      type="{{errorType}}"
-      variant="network"
-      title="{{stateTitle}}"
-      description="{{errorMessage}}"
-      actionText="{{stateActionText}}"
-      bind:action="onStateAction"
-    />
-  </view>
-
-  <view
-    wx:elif="{{!loading && !errorType && list.length === 0}}"
-    class="follow__state feed-panel {{switching ? 'feed-panel--switching' : ''}}"
-  >
-    <state-block
-      type="empty"
-      variant="follow"
-      title="{{emptyTitle}}"
-      description="{{emptyDesc}}"
-      actionText="{{emptyActionText}}"
-      bind:action="onEmptyAction"
-    />
-  </view>
-
-  <view wx:else class="follow__feed feed-panel content-reveal {{switching ? 'feed-panel--switching' : ''}}">
-    <view class="follow__cards feed-panel__body">
-      <content-card
-        wx:for="{{list}}"
-        wx:key="contentId"
-        item="{{item}}"
-        showAuthor="{{true}}"
-        data-content-id="{{item.contentId}}"
-        data-content-type="{{item.contentType}}"
-        bind:cardtap="onCardTap"
-        bind:tapauthor="onCardAuthorTap"
-        bind:interactionchange="onCardInteractionChange"
-      />
+<view class="follow-page">
+  <view class="follow__ambient" aria-hidden="true"><view class="follow__orbit"><view class="follow__light" /></view></view>
+  <view class="follow__navbar" style="padding-top: {{statusBarHeight}}px; height: {{navBarTotal}}px;">
+    <view class="follow__brand" style="height: {{navBarHeight}}px; max-width: {{navContentWidth}}px;">
+      <image class="follow__logo" src="/images/quanta-mark-ref.png" mode="aspectFill" aria-hidden="true" />
+      <text class="follow__brand-name">关注动态</text>
     </view>
-    <page-list-footer
-      visible="{{list.length > 0 && !switching}}"
-      loading-more="{{loadingMore}}"
-      load-error="{{loadMoreError}}"
-      finished="{{finished}}"
-      bind:retry="onRetryLoadMore"
-    />
+  </view>
+  <view class="follow" style="padding-top: {{navBarTotal}}px;">
+    <view class="follow__header">
+      <view class="follow__intro">
+        <text class="follow__subtitle">看看你关注的校友最近在聊什么</text>
+      </view>
+      <view class="follow__categories" role="tablist" aria-label="关注内容分类">
+        <view wx:for="{{categoryTabs}}" wx:key="key" class="follow__category {{filter === item.key ? 'follow__category--selected' : ''}}"
+          data-key="{{item.key}}" bindtap="onFollowCategoryTap" hover-class="follow__pressed" role="tab" aria-selected="{{filter === item.key}}">
+          <text>{{item.label}}</text>
+        </view>
+      </view>
+      <view class="follow__switch-slot"><feed-switch-bar wx:if="{{switching}}" /></view>
+    </view>
+    <view wx:if="{{loading && !refreshing && list.length === 0 && !switching}}" class="follow__loading" aria-label="关注动态加载中">
+      <view wx:for="{{[1,2]}}" wx:key="*this" class="follow__placeholder">
+        <view class="follow__placeholder-author"><view class="follow__placeholder-avatar" /><view class="follow__placeholder-name" /></view>
+        <view class="follow__placeholder-title" /><view class="follow__placeholder-line" /><view class="follow__placeholder-line follow__placeholder-line--short" />
+      </view>
+    </view>
+    <view wx:elif="{{errorType && list.length === 0 && !switching}}" class="follow__state">
+      <state-block type="{{errorType}}" variant="network" title="{{stateTitle}}" description="{{errorMessage}}" actionText="{{stateActionText}}" bind:action="onStateAction" />
+    </view>
+    <view wx:elif="{{!loading && !errorType && list.length === 0}}" class="follow__state feed-panel {{switching ? 'feed-panel--switching' : ''}}">
+      <view class="follow__empty">
+        <view class="follow__empty-art" aria-hidden="true">
+          <view class="follow__empty-person follow__empty-person--front"><view class="follow__empty-head" /><view class="follow__empty-body" /></view>
+          <view class="follow__empty-person follow__empty-person--back"><view class="follow__empty-head" /><view class="follow__empty-body" /></view>
+          <view class="follow__empty-spark" />
+        </view>
+        <text class="follow__empty-title">{{emptyTitle}}</text>
+        <text class="follow__empty-desc">{{emptyDesc}}</text>
+        <button class="follow__empty-action" hover-class="follow__pressed" bindtap="onEmptyAction">{{emptyActionText}}</button>
+      </view>
+    </view>
+    <view wx:else class="follow__feed feed-panel {{switching ? 'feed-panel--switching' : ''}}">
+      <view class="follow__cards feed-panel__body">
+        <quanta-feed-card wx:for="{{list}}" wx:key="contentId" item="{{item}}" data-content-id="{{item.contentId}}" data-content-type="{{item.contentType}}"
+          bind:cardtap="onCardTap" bind:tapauthor="onCardAuthorTap" bind:interactionchange="onCardInteractionChange" />
+      </view>
+      <page-list-footer visible="{{list.length > 0 && !switching}}" loading-more="{{loadingMore}}" load-error="{{loadMoreError}}" finished="{{finished}}" bind:retry="onRetryLoadMore" />
+    </view>
     <view class="follow__safe-bottom" />
   </view>
   <auth-intercept-modal />

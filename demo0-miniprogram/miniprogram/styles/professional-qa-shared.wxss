@@ -1,0 +1,84 @@
+/* 专业问答三页的局部主题；共享组件通过显式属性选择阅读布局。 */
+.qa-page {
+  --color-brand: #c94f00;
+  --color-brand-light: #fff3eb;
+  --color-cta: #ff6700;
+  --color-link: #c94f00;
+  --color-bg: #f6f7f9;
+  --color-text-primary: #20243a;
+  --color-text-secondary: #747b8a;
+  --color-text-tertiary: #9097a5;
+  --color-border: #edf0f5;
+  --color-divider: #edf0f5;
+  --color-chip-neutral-bg: #f1f2f5;
+  min-height: 100vh;
+  box-sizing: border-box;
+  color: #20243a;
+  background: #f6f7f9;
+}
+.qa-navbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  background: #fff8f3;
+}
+.qa-page .card {
+  padding: 28rpx;
+  border: 0;
+  border-radius: 28rpx;
+  background: #fff;
+  box-shadow: none;
+}
+.qa-page .detail-page__badge--accepted,
+.qa-page .answer-page__accepted {
+  padding: 6rpx 16rpx;
+  border-radius: 12rpx;
+  background: #eaf8ef;
+  color: #33845d;
+  font-size: 22rpx;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.qa-page .detail-page__accept-btn {
+  width: auto;
+  min-width: 128rpx;
+  max-width: 100%;
+  height: 72rpx;
+  margin: 0;
+  padding: 0 24rpx;
+  border: 1rpx solid #b6dccc;
+  border-radius: 16rpx;
+  line-height: 72rpx;
+  color: #33845d;
+  background: #f1faf5;
+}
+.qa-page .detail-page__accept-btn[disabled] { color: #9097a5; border-color: #e4e8ec; background: #f6f7f9; }
+.qa-write-answer {
+  position: fixed;
+  right: 28rpx;
+  bottom: calc(144rpx + env(safe-area-inset-bottom));
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12rpx;
+  height: 80rpx;
+  padding: 0 24rpx;
+  border: 1rpx solid #f2ba95;
+  border-radius: 40rpx;
+  box-sizing: border-box;
+  background: #fff3eb;
+  color: #c94f00;
+}
+.qa-write-answer__plus { font-size: 42rpx; font-weight: 400; line-height: 1; }
+.qa-write-answer__text { font-size: 28rpx; font-weight: 600; line-height: 1.4; }
+.qa-write-answer--hover { opacity: .72; }
+.qa-page .detail-page__foot-spacer,
+.qa-page .answer-page__fab-spacer { height: calc(240rpx + env(safe-area-inset-bottom)); flex-shrink: 0; }
+.qa-page .comment-sheet__panel { max-height: 80vh; border-radius: 32rpx 32rpx 0 0; }
+.qa-page .comment-sheet__header { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 28rpx 0; }
+.qa-page .comment-sheet__title { font-size: 32rpx; font-weight: 600; }
+.qa-page .comment-sheet__close { width: 88rpx; height: 88rpx; display: flex; align-items: center; justify-content: center; color: #747b8a; font-size: 44rpx; }
+.qa-page .comment-sheet__reply-bar { padding: 0 28rpx 8rpx; }

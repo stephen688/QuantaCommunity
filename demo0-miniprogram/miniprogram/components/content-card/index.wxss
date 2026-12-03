@@ -200,3 +200,213 @@
 .cc__stat--collected .cc__stat-num {
   color: var(--color-favorite-active, #f59e0b);
 }
+
+/* Quanta search cards: compact reading surfaces used by search and sources. */
+.cc--quanta {
+  border-color: rgba(91, 103, 124, 0.045);
+  border-radius: 24rpx;
+  background: #fff;
+  color: #20243a;
+  box-shadow: 0 6rpx 28rpx rgba(44, 53, 72, 0.025);
+}
+
+.cc--quanta.cc--search {
+  padding: 29rpx 29rpx 10rpx;
+  gap: 0;
+}
+
+.cc--quanta.cc--source {
+  padding: 30rpx 30rpx 14rpx;
+  gap: 0;
+}
+
+.cc--quanta .cc__search-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+  min-width: 0;
+}
+
+.cc--quanta .cc__search-author {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.cc--quanta .cc__search-avatar {
+  width: 67rpx;
+  height: 67rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #f1f2f5;
+  display: block;
+}
+
+.cc--quanta .cc__search-avatar--placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #747b8a;
+  font-size: 24rpx;
+}
+
+.cc--quanta .cc__search-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  min-width: 0;
+}
+
+.cc--quanta .cc__search-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #20243a;
+  font-size: 23rpx;
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+.cc--quanta .cc__search-subtitle,
+.cc--quanta .cc__search-time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #858c99;
+  font-size: 17rpx;
+  line-height: 1.4;
+}
+
+.cc--quanta .cc__search-subtitle {
+  max-width: 380rpx;
+}
+
+.cc--quanta .cc__search-time {
+  flex-shrink: 0;
+  padding-top: 4rpx;
+}
+
+.cc--quanta .cc__compact-main,
+.cc--quanta .cc__pro-main {
+  gap: 24rpx;
+  margin-top: 27rpx;
+}
+
+.cc--quanta .cc__compact-main .cc__pro-text,
+.cc--quanta .cc__pro-main .cc__pro-text {
+  gap: 0;
+}
+
+.cc--quanta.cc--search .cc__title {
+  font-size: 27rpx;
+  line-height: 1.65;
+}
+
+.cc--quanta.cc--source .cc__title {
+  font-size: 25rpx;
+  line-height: 1.6;
+}
+
+.cc--quanta.cc--search .cc__summary,
+.cc--quanta.cc--source .cc__summary {
+  margin-top: 12rpx;
+  font-size: 23rpx;
+  line-height: 1.75;
+}
+
+.cc--quanta.cc--search .cc__pro-thumb {
+  width: 150rpx;
+  height: 150rpx;
+  margin-top: 6rpx;
+  border-radius: 16rpx;
+}
+
+.cc--quanta.cc--source .cc__pro-thumb {
+  width: 120rpx;
+  height: 120rpx;
+  margin-top: 6rpx;
+  border-radius: 16rpx;
+}
+
+.cc--quanta .cc__answer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  min-height: 61rpx;
+  margin-top: 8rpx;
+  font-size: 21rpx;
+}
+
+.cc--quanta .cc__answer-chevron {
+  font-size: 30rpx;
+  line-height: 1;
+}
+
+.cc--quanta .cc__title {
+  color: #20243a;
+  word-break: break-word;
+}
+
+.cc--quanta .cc__summary {
+  color: #747b8a;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.cc--quanta.cc--search .cc__summary {
+  -webkit-line-clamp: 2;
+}
+
+.cc__title--search,
+.cc__summary--search {
+  word-break: break-word;
+}
+
+.cc__highlight {
+  color: #c94f00;
+  font-weight: 600;
+}
+
+.cc--quanta .cc__answer {
+  color: #c94f00;
+}
+
+.cc--quanta.cc--source .cc__stats {
+  display: none;
+}
+
+.cc--quanta.cc--source .cc__pro-main { margin-top: 21rpx; align-items: flex-start; }
+.cc--quanta.cc--source .cc__pro-thumb { width: 115rpx; height: 115rpx; margin-top: 0; }
+.cc--quanta.cc--source .cc__answer { margin-top: 0; }
+.cc--quanta .cc__stats { margin-top: 10rpx; padding-top: 0; border-color: #f0f2f5; }
+.cc--quanta .cc__stats-left { gap: 46rpx; }
+.cc--quanta .cc__stat { min-width: 61rpx; min-height: 80rpx; padding: 0; margin: 0; gap: 13rpx; }
+.cc--quanta .cc__stat--collect { justify-content: flex-end; }
+.cc--quanta .cc__stat-img { width: 35rpx; height: 35rpx; }
+.cc--quanta .cc__stat-num { font-size: 21rpx; color: #89909f; }
+
+/* 个人内容列表复用 Quanta 作者行与操作栏，生活帖保留大图。 */
+.cc--quanta.cc--assets { padding: 28rpx 28rpx 6rpx; gap: 0; border-radius: 30rpx; }
+.cc--assets .cc__search-name { font-size: 25rpx; }
+.cc--assets .cc__search-subtitle,
+.cc--assets .cc__search-time { font-size: 20rpx; }
+.cc--assets .cc__search-subtitle { max-width: 330rpx; }
+.cc--assets .cc__assets-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 10rpx; flex-shrink: 0; }
+.cc--assets .cc__audit { align-self: flex-end; font-size: 20rpx; padding: 5rpx 16rpx; }
+.cc--assets .cc__title { margin-top: 24rpx; font-size: 30rpx; line-height: 1.5; }
+.cc--assets .cc__summary { margin-top: 12rpx; font-size: 25rpx; line-height: 1.65; -webkit-line-clamp: 2; }
+.cc--assets .cc__pro-main { margin-top: 24rpx; gap: 20rpx; }
+.cc--assets .cc__pro-main .cc__title { margin-top: 0; }
+.cc--assets .cc__pro-thumb { width: 150rpx; height: 150rpx; border-radius: 16rpx; margin-top: 6rpx; }
+.cc--assets .cc__answer { font-size: 24rpx; min-height: 64rpx; }
+.cc--assets .cc__stats { margin-top: 18rpx; }
+.cc--assets .cc__stat-num { font-size: 24rpx; }
+.cc--assets .cc__stat--active .cc__stat-num { color: #ff6700; }
+.cc--assets .cc__assets-photos { display: flex; gap: 12rpx; margin-top: 20rpx; }
+.cc--assets .cc__assets-photo-wrap { position: relative; flex: 1; min-width: 0; height: 260rpx; overflow: hidden; border-radius: 14rpx; background: #f1f2f5; }
+.cc--assets .cc__assets-photos--single .cc__assets-photo-wrap { height: 340rpx; }
+.cc--assets .cc__assets-photo { display: block; width: 100%; height: 100%; }
+.cc--assets .cc__assets-photo-count { position: absolute; right: 12rpx; bottom: 12rpx; padding: 3rpx 12rpx; border-radius: 12rpx; background: rgba(32, 36, 58, .55); color: #fff; font-size: 24rpx; }

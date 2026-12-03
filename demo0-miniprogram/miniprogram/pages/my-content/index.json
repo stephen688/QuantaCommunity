@@ -7,6 +7,10 @@
     "feed-switch-bar": "/components/feed-switch-bar/index",
     "state-block": "/components/state-block/index",
     "content-card": "/components/content-card/index",
-    "page-list-footer": "/components/page-list-footer/index"
-  }
+    "page-list-footer": "/components/page-list-footer/index",
+    "quanta-navbar": "/components/quanta-navbar/index"
+  },
+  "navigationStyle": "custom",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#F6F7F9"
 }

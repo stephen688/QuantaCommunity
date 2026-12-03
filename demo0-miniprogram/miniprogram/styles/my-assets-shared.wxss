@@ -1,0 +1,25 @@
+/* 四个个人内容列表的局部主题；不覆盖全局或其他页面。 */
+page { background: #f6f7f9; }
+.assets-page {
+  --color-brand: #c94f00;
+  --color-brand-light: #fff1e6;
+  --color-brand-muted: rgba(255, 103, 0, .08);
+  --color-cta: #ff6700;
+  --color-bg: #f6f7f9;
+  --color-link: #c94f00;
+  --color-text-primary: #20243a;
+  --color-text-secondary: #747b8a;
+  --color-text-tertiary: #858c99;
+  --color-like-active: #ff6700;
+  --color-divider: #f0f2f5;
+  position: relative;
+  min-height: 100vh;
+  box-sizing: border-box;
+  color: #20243a;
+  background: linear-gradient(180deg, #fff5ed 0, #f6f7f9 360rpx);
+}
+.assets__navbar { position: fixed; z-index: 100; top: 0; left: 0; right: 0; }
+.assets__body { position: relative; padding: 16rpx 28rpx 0; box-sizing: border-box; }
+.assets__cards { display: flex; flex-direction: column; gap: 24rpx; }
+.assets__state { padding: 64rpx 0; }
+.assets__safe-bottom { height: calc(24rpx + env(safe-area-inset-bottom)); }

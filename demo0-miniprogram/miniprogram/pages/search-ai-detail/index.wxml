@@ -1,4 +1,10 @@
 <view class="sad">
+  <view class="sad__ambient" aria-hidden="true">
+    <view class="sad__orbit" />
+  </view>
+
+  <quanta-navbar title="完整总结" bind:back="onBackToSearch" bind:metrics="onNavMetrics" />
+
   <feed-skeleton wx:if="{{loading}}" variant="detail" count="{{1}}" />
 
   <view wx:elif="{{errorType && !summary}}" class="sad__state">
@@ -11,28 +17,57 @@
     />
   </view>
 
-  <scroll-view wx:else class="sad__scroll" scroll-y>
-    <view class="sad__head card">
-      <text class="sad__kw">{{keyword}}</text>
-      <text class="sad__tag">{{filterLabel}}</text>
+  <scroll-view wx:else class="sad__scroll" scroll-y style="height: {{scrollHeight}}px;">
+    <view class="sad__query card">
+      <text class="sad__query-caption">搜索关键词</text>
+      <view class="sad__query-main">
+        <text class="sad__kw" user-select>{{keyword}}</text>
+        <text class="sad__tag">{{filterLabel}}</text>
+      </view>
+      <view wx:if="{{sourceCount > 0}}" class="sad__source-count">
+        <view class="sad__source-link" aria-hidden="true" />
+        <text user-select>参考 {{sourceCount}} 条社区内容</text>
+      </view>
     </view>
 
-    <view class="sad__body card">
-      <text class="sad__title">完整总结</text>
-      <text wx:if="{{summary}}" class="sad__content">{{summary}}</text>
+    <view class="sad__reading card">
+      <view class="sad__reading-head">
+        <image
+          class="sad__ai-mark"
+          src="/images/quanta-search/ai-spark.svg"
+          mode="aspectFit"
+          aria-hidden="true"
+        />
+        <text class="sad__reading-title">AI 总结</text>
+      </view>
+      <view wx:if="{{summaryBlocks.length}}" class="sad__reading-copy">
+        <block wx:for="{{summaryBlocks}}" wx:key="index">
+          <text
+            user-select
+            class="{{item.kind === 'heading' ? 'sad__heading' : 'sad__paragraph'}}"
+          >{{item.text}}</text>
+        </block>
+      </view>
       <view wx:else class="sad__empty">
         <text class="sad__empty-text">暂未生成总结</text>
         <text wx:if="{{emptyHint}}" class="sad__empty-sub">{{emptyHint}}</text>
       </view>
+      <text wx:if="{{summaryBlocks.length}}" class="sad__ai-note" user-select>AI 整理内容，请结合原帖判断</text>
     </view>
 
     <view wx:if="{{sourceList.length}}" class="sad__sources">
-      <text class="sad__sources-title">相关来源</text>
+      <view class="sad__sources-head">
+        <text class="sad__sources-title">相关来源</text>
+        <text class="sad__sources-link">查看原帖核对</text>
+      </view>
       <view class="sad__cards">
         <content-card
           wx:for="{{sourceList}}"
           wx:key="contentId"
           item="{{item}}"
+          theme="quanta"
+          layout="source"
+          highlight-keyword="{{keyword}}"
           showAuthor="{{true}}"
           data-content-id="{{item.contentId}}"
           data-content-type="{{item.contentType}}"

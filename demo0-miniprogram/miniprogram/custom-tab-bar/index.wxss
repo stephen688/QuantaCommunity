@@ -1,4 +1,6 @@
-/* 图标 + 文字 Tab，中间发布块保持不变 */
+@import "./home.wxss";
+
+/* 旧导航保留为异常选中态兜底。 */
 .tabbar {
   position: fixed;
   left: 0;

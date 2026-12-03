@@ -1,0 +1,6 @@
+<view class="confirm">
+  <view class="heading">确认登录 Quanta 网页</view>
+  <view>网页登录后将替换此手机会话。请确认这是你刚打开的登录页面。</view>
+  <button wx:if="{{challengeId && !finished}}" loading="{{pending}}" disabled="{{pending}}" bindtap="confirmWebLogin">确认在网页登录</button>
+  <view wx:if="{{message}}">{{message}}</view>
+</view>

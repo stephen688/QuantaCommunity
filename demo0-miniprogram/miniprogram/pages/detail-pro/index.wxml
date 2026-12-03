@@ -1,4 +1,8 @@
-<view class="detail-page">
+<view class="detail-page qa-page">
+  <view class="qa-navbar">
+    <quanta-navbar title="专业详情" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
   <view wx:if="{{invalidId}}" class="detail-page__pad">
     <state-block
       type="invalidData"
@@ -48,10 +52,7 @@
   <block wx:elif="{{detail}}">
     <view class="detail-page__body content-reveal">
       <view class="detail-page__card card">
-        <view class="detail-page__toolbar">
-          <view class="detail-page__toolbar-fill" />
-          <text class="detail-page__more hover-opacity" catchtap="onContentMore">更多</text>
-        </view>
+        <view class="detail-page__author-line">
         <author-row
           nickname="{{detail.authorName}}"
           avatarUrl="{{detail.authorAvatar}}"
@@ -62,9 +63,11 @@
           clickable="{{true}}"
           bind:tapauthor="onAuthorTap"
         />
+          <view class="detail-page__more hover-opacity" catchtap="onContentMore" aria-role="button" aria-label="更多操作">···</view>
+        </view>
         <text wx:if="{{detail.title}}" class="detail-page__title">{{detail.title}}</text>
         <text wx:if="{{detail.content}}" class="detail-page__content" user-select>{{detail.content}}</text>
-        <view wx:if="{{detail.images && detail.images.length}}" class="detail-page__imgs">
+        <view wx:if="{{detail.images && detail.images.length}}" class="detail-page__imgs {{detail.images.length === 1 ? 'detail-page__imgs--single' : detail.images.length === 2 || detail.images.length === 4 ? 'detail-page__imgs--two' : ''}}">
           <image
             wx:for="{{detail.images}}"
             wx:key="*this"
@@ -72,6 +75,7 @@
             src="{{item}}"
             mode="aspectFill"
             data-url="{{item}}"
+            lazy-load
             bindtap="onPreviewImage"
           />
         </view>
@@ -114,16 +118,19 @@
               />
             </view>
             <text wx:if="{{item.isAccepted}}" class="detail-page__badge--accepted">最佳回答</text>
+            <view class="detail-page__ans-more" data-answer-id="{{item.answerId}}" catchtap="onAnswerMore" aria-role="button" aria-label="回答更多操作">···</view>
           </view>
           <view wx:else class="detail-page__ans-head">
             <text class="detail-page__ans-name">{{item.authorName}}</text>
             <text wx:if="{{item.isAccepted}}" class="detail-page__badge--accepted">最佳回答</text>
+            <view class="detail-page__ans-more" data-answer-id="{{item.answerId}}" catchtap="onAnswerMore" aria-role="button" aria-label="回答更多操作">···</view>
           </view>
           <text wx:if="{{item.quantaBatch}}" class="detail-page__ans-batch">{{item.quantaBatch}}</text>
           <view class="detail-page__ans-body-wrap" data-answer-id="{{item.answerId}}" catchtap="onAnswerCardTap">
             <view class="detail-page__ans-body">{{item.content}}</view>
           </view>
           <button
+            size="mini"
             wx:if="{{isQuestionAuthor && !item.isAccepted}}"
             class="detail-page__accept-btn {{acceptingAnswerId === item.answerId ? 'detail-page__accept-btn--busy' : ''}}"
             hover-class="detail-page__accept-btn--hover"
@@ -136,49 +143,51 @@
           <view class="detail-page__ans-foot">
             <text class="detail-page__ans-time">{{item.createTime}}</text>
             <view class="detail-page__ans-foot-right">
-              <text
+              <view
                 class="detail-page__ans-stat detail-page__ans-stat--tap"
                 hover-class="detail-page__ans-stat--hover"
                 data-answer-id="{{item.answerId}}"
                 catchtap="onAnswerCommentTap"
-              >评论 {{item.commentCount}}</text>
+                aria-role="button"
+                aria-label="查看回答评论"
+              ><image class="detail-page__stat-icon" src="/images/detail-action-bar/comment.svg" mode="aspectFit" /><text>{{item.commentCount}}</text></view>
               <view
                 class="detail-page__ans-like {{item.liked ? 'detail-page__ans-like--on' : ''}}"
                 hover-class="detail-page__ans-like--hover"
                 data-answer-id="{{item.answerId}}"
                 catchtap="onAnswerLike"
               >
-                <text>{{item.liked ? '已赞' : '赞'}} {{item.likeCount}}</text>
+                <image class="detail-page__stat-icon" src="{{item.liked ? '/images/detail-action-bar/like-active.svg' : '/images/detail-action-bar/like.svg'}}" mode="aspectFit" />
+                <text>{{item.likeCount}}</text>
               </view>
-              <text
-                class="detail-page__ans-more"
-                data-answer-id="{{item.answerId}}"
-                catchtap="onAnswerMore"
-              >更多</text>
             </view>
           </view>
           <view class="detail-page__ans-entry" data-answer-id="{{item.answerId}}" catchtap="onAnswerCardTap">
             <text class="detail-page__ans-entry-text">查看回答详情</text>
+            <view class="detail-page__ans-chevron" />
           </view>
         </view>
       </view>
 
       <view class="detail-page__foot-spacer" />
+    </view>
 
       <view
         wx:if="{{detail && !typeMismatch}}"
-        class="detail-page__fab"
-        hover-class="detail-page__fab--hover"
+        class="qa-write-answer"
+        hover-class="qa-write-answer--hover"
         catchtap="onPublishAnswerFabTap"
         aria-role="button"
         aria-label="发布回答"
       >
-        <text class="detail-page__fab-text">答</text>
+        <text class="qa-write-answer__plus">＋</text>
+        <text class="qa-write-answer__text">写回答</text>
       </view>
-    </view>
 
     <detail-action-bar
+      id="qa-actions"
       fixed
+      reading-layout
       liked="{{detail.liked}}"
       collected="{{detail.collected}}"
       like-count="{{detail.likeCount}}"

@@ -1,3 +1,4 @@
+import { ROUTES } from '../../constants/route';
 import { DEFAULT_PAGE_SIZE } from '../../constants/request';
 import { clearBrowseHistory, getBrowseHistoryList } from '../../services/user-content.service';
 import type { ApiErrorType } from '../../types/api';
@@ -14,6 +15,7 @@ import { navigateFromContentCardEvent } from '../../utils/content-card-navigate'
 
 Page({
   data: {
+    navBarTotal: 91,
     list: [] as ContentCardModel[],
     loading: true,
     refreshing: false,
@@ -36,6 +38,21 @@ Page({
     void this.loadFirstPage();
   },
 
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight?: number }>) {
+    const totalHeight = Number(e.detail?.totalHeight);
+    if (Number.isFinite(totalHeight) && totalHeight > 0) {
+      this.setData({ navBarTotal: totalHeight });
+    }
+  },
+
+  onBack() {
+    if (getCurrentPages().length > 1) {
+      wx.navigateBack();
+    } else {
+      wx.switchTab({ url: ROUTES.MINE });
+    }
+  },
+
   onShow() {
     handleMineListPageOnShow(this, () => {
       void this.loadFirstPage();
@@ -52,8 +69,7 @@ Page({
       this.data.loading ||
       this.data.refreshing ||
       this.data.loadingMore ||
-      this.data.finished ||
-      !this.data.list.length
+      this.data.finished
     ) {
       return;
     }
@@ -159,7 +175,7 @@ Page({
       this.setData({
         list,
         current: 1,
-        finished: !hasMore || list.length < this.data.pageSize,
+        finished: !hasMore,
         loading: false,
         errorType: '',
         errorMessage: '',
@@ -195,8 +211,7 @@ Page({
       this.data.loading ||
       this.data.refreshing ||
       this.data.loadingMore ||
-      this.data.finished ||
-      !this.data.list.length
+      this.data.finished
     ) {
       return;
     }
@@ -221,7 +236,7 @@ Page({
       this.setData({
         list: merged,
         current: next,
-        finished: !hasMore || nextList.length < this.data.pageSize,
+        finished: !hasMore,
       });
     } catch {
       this.setData({ loadMoreError: true });

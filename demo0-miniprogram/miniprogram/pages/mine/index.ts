@@ -1,5 +1,4 @@
 import { ROUTES } from '../../constants/route';
-import { getUnreadCount } from '../../services/notification.service';
 import { getAuthDetail, getAuthStatus } from '../../services/user-auth.service';
 import { getUserInfo, getUserProfile } from '../../services/user.service';
 import type { UserAuthStatusVO, UserAuthVO } from '../../types/auth';
@@ -14,37 +13,27 @@ import {
   type PageRefreshSnapshot,
 } from '../../utils/page-refresh';
 import {
-  getCustomTabBar,
   refreshCustomTabBarUnread,
   syncCustomTabBarSelected,
 } from '../../utils/tab-bar';
 
 function buildAssetEntries(): MineEntry[] {
   return [
-    { key: 'posts', title: '我的发布', subtitle: '', icon: '', route: ROUTES.MY_CONTENT },
-    { key: 'likes', title: '我的点赞', subtitle: '', icon: '', route: ROUTES.MY_LIKED },
-    { key: 'collect', title: '我的收藏', subtitle: '', icon: '', route: ROUTES.MY_COLLECT },
-    { key: 'history', title: '浏览历史', subtitle: '', icon: '', route: ROUTES.BROWSE_HISTORY },
+    { key: 'posts', title: '我的发布', icon: '/pages/mine/assets/posts.svg', route: ROUTES.MY_CONTENT },
+    { key: 'collect', title: '我的收藏', icon: '/pages/mine/assets/collect.svg', route: ROUTES.MY_COLLECT },
+    { key: 'likes', title: '我的点赞', icon: '/pages/mine/assets/likes.svg', route: ROUTES.MY_LIKED },
+    { key: 'history', title: '浏览历史', icon: '/pages/mine/assets/history.svg', route: ROUTES.BROWSE_HISTORY },
   ];
 }
 
-function buildFunctionEntries(unread: number): MineEntry[] {
-  const badge = unread > 0 ? unread : undefined;
+function buildFunctionEntries(statusText = '加载中'): MineEntry[] {
   return [
     {
       key: 'auth',
-      title: '实名认证',
-      subtitle: '完成认证后可使用更多能力',
-      icon: '',
+      title: '认证信息',
+      subtitle: statusText,
+      icon: '/pages/mine/assets/auth.svg',
       route: `${ROUTES.PROFILE_EDIT}?intent=verify`,
-    },
-    {
-      key: 'notify',
-      title: '通知中心',
-      subtitle: '活动与系统消息',
-      icon: '',
-      route: ROUTES.NOTIFICATION,
-      badge,
     },
   ];
 }
@@ -113,15 +102,18 @@ function resolveAuthBadge(
 ): { text: string; tone: 'success' | 'warning' | 'danger' | 'neutral' } {
   const audit = authStatusVo?.auditStatus;
   const profileAuth = profile?.authStatus ?? 0;
-  // 审核表已通过，或主页展示态已为已认证（兼容 auth_status 未回写）
-  if (audit === 1 || profileAuth === 2) {
+  // 审核接口有明确状态时优先使用，避免旧主页展示态把待审/驳回误显示为通过。
+  if (audit === 1) {
     return { text: '已认证', tone: 'success' };
   }
-  if (audit === 0 && profileAuth !== 2) {
+  if (audit === 0) {
     return { text: '审核中', tone: 'warning' };
   }
   if (audit === 2) {
     return { text: '审核不通过', tone: 'danger' };
+  }
+  if (audit === -1) {
+    return { text: '未认证', tone: 'neutral' };
   }
   if (profile) {
     const s = profileAuth;
@@ -135,9 +127,6 @@ function resolveAuthBadge(
       text: userProfileAuthStatusText(user.authStatus),
       tone: profileAuthToTone(user.authStatus),
     };
-  }
-  if (audit === -1) {
-    return { text: '未认证', tone: 'neutral' };
   }
   return { text: '', tone: 'neutral' };
 }
@@ -153,7 +142,7 @@ function computeProfileCompleteness(
   user: UserInfoVO,
   profile: UserProfileVO | null,
   authDetail: UserAuthVO | null,
-  authAudit?: number | null,
+  verified: boolean,
 ): { filled: number; percent: number; hint: string } {
   let filled = 0;
   if (hasText(user.avatarUrl)) {
@@ -171,7 +160,6 @@ function computeProfileCompleteness(
   if (hasText(batch)) {
     filled += 1;
   }
-  const verified = authAudit === 1 || profile?.authStatus === 2;
   if (verified) {
     filled += 1;
   }
@@ -232,11 +220,11 @@ Page({
   _refreshSnapshot: createPageRefreshSnapshot() as PageRefreshSnapshot,
 
   data: {
+    navBarTotal: 91,
     userInfo: null as UserInfoVO | null,
     profileLoading: true,
     profileErrorType: '' as ApiErrorType | '',
     profileErrorMessage: '',
-    unreadCount: 0,
     assetEntries: [] as MineEntry[],
     functionEntries: [] as MineEntry[],
     headerAuthBadgeText: '',
@@ -257,15 +245,21 @@ Page({
   onLoad() {
     this.setData({
       assetEntries: buildAssetEntries(),
-      functionEntries: buildFunctionEntries(0),
+      functionEntries: buildFunctionEntries(),
     });
     void this.loadUserProfile();
+  },
+
+  onNavMetrics(e: WechatMiniprogram.CustomEvent<{ totalHeight: number }>) {
+    const totalHeight = Number(e.detail.totalHeight);
+    if (Number.isFinite(totalHeight) && totalHeight > 0) {
+      this.setData({ navBarTotal: totalHeight });
+    }
   },
 
   onShow() {
     this.syncTabBarState();
     void refreshCustomTabBarUnread(this);
-    void this.loadUnreadCount();
     if (
       shouldReloadOnShow(this._refreshSnapshot, ['userProfile', 'userAuth'])
     ) {
@@ -276,7 +270,6 @@ Page({
 
   onProfileRetry() {
     void this.loadUserProfile();
-    void this.loadUnreadCount();
   },
 
   onProfileEdit() {
@@ -290,15 +283,16 @@ Page({
     wx.navigateTo({ url });
   },
 
-  onAssetSelect(e: WechatMiniprogram.CustomEvent<{ entry?: MineEntry }>) {
-    const entry = e.detail?.entry;
+  onAssetTap(e: WechatMiniprogram.TouchEvent) {
+    const key = e.currentTarget.dataset.key as string | undefined;
+    const entry = this.data.assetEntries.find((item) => item.key === key);
     if (entry?.route) {
       navigateEntry(entry.route);
     }
   },
 
-  onFunctionTap(e: WechatMiniprogram.CustomEvent<{ entry?: MineEntry }>) {
-    const entry = e.detail?.entry;
+  onAuthTap() {
+    const entry = this.data.functionEntries[0];
     if (entry?.route) {
       navigateEntry(entry.route);
     }
@@ -309,6 +303,7 @@ Page({
       profileLoading: true,
       profileErrorType: '',
       profileErrorMessage: '',
+      functionEntries: buildFunctionEntries(),
     });
 
     const [infoRes, authRes] = await Promise.all([getUserInfo(), getAuthStatus()]);
@@ -331,6 +326,7 @@ Page({
         profileCompletenessFilled: 0,
         profileCompletenessHint: '',
         profileAuthVerified: false,
+        functionEntries: buildFunctionEntries('暂不可用'),
       });
       return;
     }
@@ -357,8 +353,8 @@ Page({
 
     const authStatusVo = authRes.ok ? authRes.data ?? null : null;
     const headerFields = mergeMineHeaderFields(user, authStatusVo, profile, authDetail);
-    const completeness = computeProfileCompleteness(user, profile, authDetail, audit);
-    const profileAuthVerified = audit === 1 || profile?.authStatus === 2;
+    const profileAuthVerified = headerFields.headerAuthBadgeTone === 'success';
+    const completeness = computeProfileCompleteness(user, profile, authDetail, profileAuthVerified);
 
     markRefreshConsumed(this._refreshSnapshot, ['userProfile', 'userAuth']);
 
@@ -368,36 +364,16 @@ Page({
       profileErrorMessage: '',
       userInfo: user,
       ...headerFields,
-      profileCompletenessVisible: true,
+      profileCompletenessVisible: completeness.filled < PROFILE_COMPLETENESS_TOTAL,
       profileCompletenessPercent: completeness.percent,
       profileCompletenessFilled: completeness.filled,
       profileCompletenessHint: completeness.hint,
       profileAuthVerified,
-    });
-  },
-
-  async loadUnreadCount() {
-    const res = await getUnreadCount();
-    if (!res.ok) {
-      this.syncTabBarUnread(0);
-      this.setData({
-        unreadCount: 0,
-        functionEntries: buildFunctionEntries(0),
-      });
-      return;
-    }
-    this.syncTabBarUnread(res.data);
-    this.setData({
-      unreadCount: res.data,
-      functionEntries: buildFunctionEntries(res.data),
+      functionEntries: buildFunctionEntries(String(headerFields.headerAuthBadgeText || '暂不可用')),
     });
   },
 
   syncTabBarState() {
     syncCustomTabBarSelected(this, 3);
-  },
-
-  syncTabBarUnread(count: number) {
-    getCustomTabBar(this)?.setUnread?.(count);
   },
 });

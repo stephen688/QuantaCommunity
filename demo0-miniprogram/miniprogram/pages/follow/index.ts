@@ -60,7 +60,7 @@ function emptyCopy(filter: ContentTypeFilter): {
   }
   return {
     title: '还没有关注动态',
-    desc: '去发现页看看推荐内容',
+    desc: '去首页发现感兴趣的校友，关注后就能在这里看到他们的更新。',
     action: '去首页看看',
     reason: 'noFollow',
   };
@@ -72,6 +72,15 @@ let followFeedRequestToken = 0;
 Page({
   data: {
     filter: CONTENT_TYPE_ALL as ContentTypeFilter,
+    categoryTabs: [
+      { key: CONTENT_TYPE_ALL, label: '全部' },
+      { key: CONTENT_TYPE_LIFE, label: '生活' },
+      { key: CONTENT_TYPE_PROFESSIONAL, label: '专业' },
+    ],
+    statusBarHeight: 24,
+    navBarHeight: 44,
+    navBarTotal: 68,
+    navContentWidth: 250,
     list: [] as ContentCardModel[],
     switching: false,
     loading: true,
@@ -95,6 +104,7 @@ Page({
   _loadMoreLock: false,
 
   onLoad() {
+    this.initFollowNavigation();
     const copy = emptyCopy(CONTENT_TYPE_ALL);
     this.setData({
       emptyTitle: copy.title,
@@ -103,6 +113,24 @@ Page({
       emptyReason: copy.reason,
     });
     void this.loadFirstPage();
+  },
+
+  /** 与首页一致，给真实微信状态栏和原生胶囊留出空间。 */
+  initFollowNavigation() {
+    try {
+      const windowInfo = wx.getWindowInfo();
+      const statusBarHeight = windowInfo.statusBarHeight || 24;
+      const capsule = wx.getMenuButtonBoundingClientRect();
+      const navBarHeight = capsule.height > 0
+        ? Math.max(44, capsule.height + Math.max(0, capsule.top - statusBarHeight) * 2) : 44;
+      this.setData({
+        statusBarHeight, navBarHeight,
+        navBarTotal: statusBarHeight + navBarHeight,
+        navContentWidth: Math.max(160, (capsule.left || windowInfo.windowWidth - 96) - 28),
+      });
+    } catch {
+      // 旧基础库保留默认布局，不影响关注流加载。
+    }
   },
 
   onShow() {
@@ -141,6 +169,12 @@ Page({
       return;
     }
     void this.loadMore();
+  },
+
+  onFollowCategoryTap(e: WechatMiniprogram.TouchEvent) {
+    const next = e.currentTarget.dataset.key as ContentTypeFilter | undefined;
+    if (next !== CONTENT_TYPE_ALL && next !== CONTENT_TYPE_LIFE && next !== CONTENT_TYPE_PROFESSIONAL) return;
+    this.onFilterChange({ detail: { value: next } } as WechatMiniprogram.CustomEvent<{ value: ContentTypeFilter }>);
   },
 
   onFilterChange(e: WechatMiniprogram.CustomEvent<{ value: ContentTypeFilter }>) {

@@ -1,7 +1,7 @@
-<view class="mu {{variant === 'avatar' ? 'mu--avatar' : ''}}">
+<view class="mu {{variant === 'avatar' ? 'mu--avatar' : ''}} {{variant === 'publish' ? 'mu--publish' : ''}} {{variant === 'avatar' && theme === 'quanta' ? 'mu--profile-avatar' : ''}}">
   <view wx:for="{{slots}}" wx:key="id" class="mu__cell">
     <image
-      class="mu__img {{variant === 'avatar' ? 'mu__img--avatar' : ''}}"
+      class="mu__img {{variant === 'avatar' ? 'mu__img--avatar' : ''}} {{variant === 'publish' ? 'mu__img--publish' : ''}}"
       src="{{item.displaySrc}}"
       mode="aspectFill"
       bindtap="onPreview"
@@ -17,22 +17,26 @@
       <view class="mu__del-bar mu__del-bar--a" />
       <view class="mu__del-bar mu__del-bar--b" />
     </view>
-    <view wx:else class="mu__del mu__del--avatar" catchtap="onRemove" data-id="{{item.id}}">
+    <view wx:elif="{{theme !== 'quanta'}}" class="mu__del mu__del--avatar" catchtap="onRemove" data-id="{{item.id}}">
       <view class="mu__del-bar mu__del-bar--a" />
       <view class="mu__del-bar mu__del-bar--b" />
+    </view>
+    <view wx:if="{{variant === 'avatar' && theme === 'quanta' && canReplace}}" class="mu__replace-badge" catchtap="onReplace" role="button" aria-label="更换头像">
+      <view class="mu__add-camera" aria-hidden="true" />
     </view>
   </view>
   <view
     wx:if="{{canAdd}}"
-    class="mu__add {{variant === 'avatar' ? 'mu__add--avatar' : 'card'}}"
+    class="mu__add {{variant === 'avatar' ? 'mu__add--avatar' : (variant === 'publish' ? 'mu__add--publish' : 'card')}}"
     hover-class="mu__add--hover"
     bindtap="onChoose"
   >
     <view class="mu__add-icon" aria-hidden="true">
       <view wx:if="{{variant !== 'avatar'}}" class="mu__add-camera" />
-      <view class="mu__add-icon-line mu__add-icon-line--h" />
-      <view class="mu__add-icon-line mu__add-icon-line--v" />
+      <view wx:if="{{variant !== 'publish'}}" class="mu__add-icon-line mu__add-icon-line--h" />
+      <view wx:if="{{variant !== 'publish'}}" class="mu__add-icon-line mu__add-icon-line--v" />
     </view>
-    <text class="mu__add-text">{{variant === 'avatar' ? '上传头像' : '添加'}}</text>
+    <text class="mu__add-text">{{variant === 'avatar' ? '上传头像' : (variant === 'publish' ? '添加图片' : '添加')}}</text>
   </view>
+  <button wx:if="{{variant === 'avatar' && theme === 'quanta' && slots.length > 0}}" size="mini" class="mu__replace" disabled="{{!canReplace}}" bindtap="onReplace" hover-class="mu__add--hover">更换头像</button>
 </view>

@@ -1,4 +1,9 @@
-<view class="pa">
+<view class="pa qa-page" style="--qa-nav-total: {{navBarTotal}}px;">
+  <view class="qa-navbar">
+    <quanta-navbar title="发布回答" bind:metrics="onNavMetrics" bind:back="onBack" />
+  </view>
+  <view style="height: {{navBarTotal}}px;" />
+  <view class="pa__body">
   <view wx:if="{{invalid}}" class="pa__pad">
     <state-block
       type="invalidData"
@@ -14,6 +19,8 @@
 
     <block wx:if="{{!loadingSummary}}">
       <view class="pa__summary card">
+        <view class="pa__question-icon" aria-hidden="true">?</view>
+        <view class="pa__summary-main">
         <text class="pa__summary-label">正在回答</text>
         <text wx:if="{{questionTitle}}" class="pa__summary-title" user-select>{{questionTitle}}</text>
         <text wx:else class="pa__summary-title pa__summary-title--muted">问题 #{{questionId}}</text>
@@ -25,9 +32,11 @@
         <view wx:if="{{pendingSubmissionMessage}}" class="pa__err-row">
           <text class="pa__err-text">{{pendingSubmissionMessage}}</text>
         </view>
+        </view>
       </view>
 
       <view class="pa__editor card">
+        <text class="pa__editor-label">你的回答</text>
         <textarea
           class="pa__input"
           value="{{body}}"
@@ -39,10 +48,16 @@
           adjust-position="{{true}}"
           cursor-spacing="{{120}}"
           bindinput="onBodyInput"
+          bindkeyboardheightchange="onKeyboardHeightChange"
+          bindblur="onInputBlur"
         />
         <view class="pa__editor-foot">
           <text class="pa__count {{countWarning ? 'pa__count--warning' : ''}}">{{body.length}} / {{maxLen}}</text>
+        </view>
+      </view>
+      <view class="pa__submit-bar {{keyboardInset > 0 ? 'pa__submit-bar--keyboard' : ''}}" style="bottom: {{keyboardInset}}px;">
           <button
+            size="mini"
             class="pa__submit {{submitDisabled && !submitting ? 'pa__submit--disabled' : ''}} {{submitting ? 'pa__submit--busy' : ''}}"
             hover-class="pa__submit--hover"
             loading="{{submitting}}"
@@ -51,8 +66,8 @@
           >
             {{submitting ? '提交中…' : '发布'}}
           </button>
-        </view>
       </view>
     </block>
   </block>
+  </view>
 </view>

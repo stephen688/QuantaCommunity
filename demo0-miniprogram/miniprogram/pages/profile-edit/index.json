@@ -1,6 +1,9 @@
 {
   "navigationBarTitleText": "编辑资料",
+  "navigationStyle": "custom",
+  "backgroundColor": "#F6F7F9",
   "usingComponents": {
+    "quanta-navbar": "/components/quanta-navbar/index",
     "state-block": "/components/state-block/index",
     "feed-skeleton": "/components/feed-skeleton/index",
     "media-uploader": "/components/media-uploader/index"

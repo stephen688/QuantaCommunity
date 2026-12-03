@@ -27,3 +27,6 @@ export interface NotificationItemModel {
 }
 
 export type NotificationPage = PageVO<NotificationVO>;
+
+export type NotificationCategory = 'like' | 'follow' | 'comment' | 'audit' | 'other';
+export type NotificationUnreadCounts = Record<NotificationCategory, number>;

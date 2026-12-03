@@ -1,7 +1,9 @@
 "use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
 const bot_1 = require("../../constants/bot");
 Component({
     properties: {
+        readingLayout: { type: Boolean, value: false },
         /** 受控内容；清空时由父级置空字符串 */
         value: {
             type: String,
