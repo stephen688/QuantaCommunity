@@ -377,6 +377,8 @@ networks:
 - 发布：
   - `docker compose build demo0-app`
   - `docker compose up -d demo0-app`（仅滚动 app）
+  - 用户 Web 使用同一个 HTTPS 域名。静态入口发布 `demo0-web/dist`，页面路由回退到 `index.html`；`/api/` 转到后端并去掉 `/api` 前缀；`/ws` 原路径转到后端并保留 WebSocket Upgrade 与浏览器 Origin。API、WebSocket 和不存在的静态资源各自返回原响应。
+  - 后端 `CORS_ALLOWED_ORIGIN_PATTERNS` 加入实际 Web 来源。上线验收实测帖子和话题深链接刷新、真实 API 业务码、带登录凭证的 WSS 订阅。
 - 回滚：
   - 保留上一版本镜像 tag
   - `docker compose up -d demo0-app` 指向旧 tag

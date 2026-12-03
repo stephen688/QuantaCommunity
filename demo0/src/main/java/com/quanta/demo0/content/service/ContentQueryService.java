@@ -1,5 +1,7 @@
 package com.quanta.demo0.content.service;
 
+import com.quanta.demo0.content.dto.ContentBrowseQueryDTO;
+
 import com.quanta.demo0.content.vo.ContentDetailSnapshot;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.content.vo.ContentVO;
@@ -162,4 +164,7 @@ public interface ContentQueryService {
 
     /** 分页查询某用户的公开内容（他人主页用；只含已审核且未删除）。 */
     PageVO<ContentVO> pageUserPublicContents(Long userId, Integer current, Integer size);
+
+    /** 按话题、分区和回答状态查询公开可见帖子。 */
+    PageVO<ContentVO> browse(ContentBrowseQueryDTO query);
 }

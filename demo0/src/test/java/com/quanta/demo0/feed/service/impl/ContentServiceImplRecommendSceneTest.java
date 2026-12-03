@@ -236,6 +236,20 @@ class ContentServiceImplRecommendSceneTest {
     }
 
     @Test
+    void 画像流VO装配图片_按本页内容批量查询且无图返回空数组() {
+        stubRerankTwoContents(true);
+        when(contentQueryService.getContentImageUrlsBatch(List.of(11L, 12L)))
+                .thenReturn(java.util.Map.of(11L, List.of("https://img/11.jpg")));
+
+        ScrollResult result = service.recommend(query("latest", null, 2, null, 0));
+
+        List<ContentVO> voList = (List<ContentVO>) (List<?>) result.getList();
+        assertEquals(List.of("https://img/11.jpg"), voList.get(0).getImages());
+        assertEquals(List.of(), voList.get(1).getImages());
+        verify(contentQueryService, times(1)).getContentImageUrlsBatch(List.of(11L, 12L));
+    }
+
+    @Test
     void 画像流空结果_返回空列表hasMore为false() {
         when(recommendRerankService.rerank(any(), any(), anyInt()))
                 .thenReturn(new RecommendRerankService.RerankResult(new ArrayList<>(), false));

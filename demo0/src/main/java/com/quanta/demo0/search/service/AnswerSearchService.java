@@ -31,4 +31,7 @@ public interface AnswerSearchService {
      * 文档的 esSearchScore 字段仅在检索时回填，供后续融合排序。</p>
      */
     List<AnswerDocument> searchAnswers(String keyword, int topK);
+
+    /** 按 ES 相关性召回已采纳回答；查询失败交给双路编排处理。 */
+    List<AnswerDocument> recallAcceptedAnswers(String query, int topK);
 }

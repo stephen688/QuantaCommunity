@@ -346,3 +346,55 @@ authorization: {{userToken}}
     client.assert(response.body.code === 404 || response.body.code === 400);
   });
 %}
+
+### S-RATE-MULTI 多账号共享额度（仅隔离环境；不要全文件连跑后直接使用这些计数）
+# 三个 Token 必须来自不同的有评论权限账号，放入 http-client.private.env.json。
+# rateContentId 使用隔离环境审核通过的帖子；三个请求来自同一真实客户端来源。
+# IP 场景：开关 true，comment-send.ip-limit=2、scene-limit=10，顺序执行以下三条。
+# 总额度场景：换独立测试实例或等待原 60 秒窗口自然过期后，ip-limit=-1、scene-limit=2，重复以下三条。
+# 不设置伪造来源头、不清理共享 Redis、不使用正式业务账号做此验证。
+# 前两条成功；第三条 HTTP/body 429、Retry-After >= 1，不新增评论和 Outbox。
+# 数据库／Outbox／Inbox／审核可见性与一次复投由 RateLimitRuntimeIntegrationTests 断言。
+
+### S-RATE-MULTI-01 第一账号评论
+POST {{baseUrl}}/comment/send
+authorization: {{rateUserToken1}}
+Content-Type: application/json
+Idempotency-Key: {{$uuid}}
+
+{"contentId": {{rateContentId}}, "content": "共享额度第一条验收评论", "imageUrls": []}
+
+> {%
+  client.test("first account admitted", function () {
+    client.assert(response.status === 200 && response.body.code === 200);
+  });
+%}
+
+### S-RATE-MULTI-02 第二账号评论
+POST {{baseUrl}}/comment/send
+authorization: {{rateUserToken2}}
+Content-Type: application/json
+Idempotency-Key: {{$uuid}}
+
+{"contentId": {{rateContentId}}, "content": "共享额度第二条验收评论", "imageUrls": []}
+
+> {%
+  client.test("second account admitted", function () {
+    client.assert(response.status === 200 && response.body.code === 200);
+  });
+%}
+
+### S-RATE-MULTI-03 第三账号被共享额度拒绝
+POST {{baseUrl}}/comment/send
+authorization: {{rateUserToken3}}
+Content-Type: application/json
+Idempotency-Key: {{$uuid}}
+
+{"contentId": {{rateContentId}}, "content": "共享额度第三条应被拒绝", "imageUrls": []}
+
+> {%
+  client.test("third account rejected before business", function () {
+    client.assert(response.status === 429 && response.body.code === 429);
+    client.assert(Number(response.headers.valueOf("Retry-After")) >= 1);
+  });
+%}

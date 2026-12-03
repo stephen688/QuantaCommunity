@@ -2,6 +2,7 @@ package com.quanta.demo0.comment.service;
 
 import com.quanta.demo0.comment.dto.CommentAdminQueryDTO;
 import com.quanta.demo0.comment.dto.CommentAuditDTO;
+import com.quanta.demo0.comment.vo.AdminCommentDetailVO;
 import com.quanta.demo0.platform.common.result.PageResult;
 
 /**
@@ -13,6 +14,12 @@ import com.quanta.demo0.platform.common.result.PageResult;
  * AdminCommentServiceImpl，审核动作委托 CommentAuditService 复用同一状态机。</p>
  */
 public interface AdminCommentService {
+
+    /**
+     * 按 ID 读取管理端评论事实详情，允许返回待审、驳回和软删除记录；不存在返回 null。
+     * 该读取不记录浏览历史，也不触发治理副作用。
+     */
+    AdminCommentDetailVO getAdminDetail(Long commentId);
 
     /** 按内容 ID / 审核状态分页巡检评论（含待审、已驳回）。 */
     PageResult pageQuery(CommentAdminQueryDTO query);

@@ -24,6 +24,9 @@ public interface UserMapper {
     @Select("select * from tb_user where id = #{id}")
     User getById(Long id);
 
+    /** 锁定同一账号，串行化管理端状态变更与消费者同步。 */
+    User getByIdForUpdate(@Param("id") Long id);
+
     //根据用户id更新用户信息
     int updateById(User user);
 

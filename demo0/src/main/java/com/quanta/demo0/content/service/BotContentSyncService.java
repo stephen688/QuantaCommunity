@@ -1,6 +1,13 @@
 package com.quanta.demo0.content.service;
 
 import com.quanta.demo0.content.vo.BotSyncPageVO;
+import com.quanta.demo0.content.dto.BotKnowledgeResolveRequest.SourceKey;
+import com.quanta.demo0.content.vo.BotKnowledgeDocVO;
+import com.quanta.demo0.content.vo.BotKnowledgePageVO;
+import com.quanta.demo0.content.vo.BotPolicyChangePageVO;
+import java.time.LocalDateTime;
+
+import java.util.List;
 import com.quanta.demo0.content.dto.BotPolicyDocDTO;
 
 /** bot 内容源同步与政策文档管理（C-3）。 */
@@ -8,6 +15,14 @@ import com.quanta.demo0.content.dto.BotPolicyDocDTO;
 // 【同步语义】update_time >= since 增量、**宁重不漏**——少推一条删失就漏删，
 // 重复由下游按 docId 覆盖，代价为零（数据口径详见 BotContentSyncMapper 的类注释）。
 public interface BotContentSyncService {
+
+    BotKnowledgePageVO getKnowledge(String kind, long afterId, int pageSize);
+
+    List<BotKnowledgeDocVO> resolveKnowledge(List<SourceKey> sources);
+
+    /** 读取复合游标之后的政策变更，保留软删墓碑。 */
+    BotPolicyChangePageVO listPolicyChanges(LocalDateTime afterUpdateTime, long afterId, int limit);
+
 
     /**
      * 增量同步查询：返回自水位线以来有变更的三源文档（含删除事件）。

@@ -23,6 +23,12 @@ public interface OutboxEventMapper {
             @Param("eventId") String eventId
     );
 
+    /** 读取该账号最后一次同步操作，按写事务串行生成的主键定序。 */
+    OutboxEvent selectLatestUserAccessSync(@Param("userId") Long userId);
+
+    /** 读取账号最近一次封禁的顺序号，用于解封时补做尚未应用的撤销。 */
+    Long selectLatestUserBanId(@Param("userId") Long userId);
+
     /**
      * 在事务中查找可以抢占的事件。
      *

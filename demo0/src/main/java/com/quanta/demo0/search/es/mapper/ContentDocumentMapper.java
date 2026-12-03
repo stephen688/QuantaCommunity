@@ -127,6 +127,13 @@ public class ContentDocumentMapper {
         return client.search(queryFactory.contentSearch(keyword, contentType, from, size), Map.class);
     }
 
+    /** 提交指定全局排序的分页请求。 */
+    @SuppressWarnings("rawtypes")
+    public SearchResponse<Map> search(String keyword, Integer contentType, int from, int size,
+                                      String orderBy) throws IOException {
+        return client.search(queryFactory.contentSearch(keyword, contentType, from, size, orderBy), Map.class);
+    }
+
     /**
      * 组装 ES _source。字段名与 ElasticsearchIndexInitializer 里 mapping 的
      * properties 一一对应（camelCase），LinkedHashMap 保证写入顺序稳定、

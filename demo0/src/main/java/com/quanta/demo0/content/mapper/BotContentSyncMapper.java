@@ -1,5 +1,6 @@
 package com.quanta.demo0.content.mapper;
 
+import com.quanta.demo0.content.vo.BotKnowledgeDocVO;
 import com.quanta.demo0.content.vo.BotSyncDocVO;
 import com.quanta.demo0.content.entity.BotPolicyDoc;
 import org.apache.ibatis.annotations.Insert;
@@ -30,6 +31,24 @@ import java.util.List;
  */
 @Mapper
 public interface BotContentSyncMapper {
+
+    List<BotKnowledgeDocVO> selectKnowledgeAnswers(
+            @Param("botUserId") long botUserId,
+            @Param("afterId") long afterId,
+            @Param("limit") int limit,
+            @Param("answerIds") List<Long> answerIds);
+
+    List<BotKnowledgeDocVO> selectKnowledgePolicies(
+            @Param("afterId") long afterId,
+            @Param("limit") int limit,
+            @Param("docIds") List<String> docIds);
+
+    /** 按数据库时间和主键稳定翻页，保留软删行。 */
+    List<BotPolicyDoc> selectPolicyChanges(
+            @Param("afterUpdateTime") LocalDateTime afterUpdateTime,
+            @Param("afterId") Long afterId,
+            @Param("limit") int limit);
+
 
     /**
      * 按水位线拉取一批同步文档（SQL 在 BotContentSyncMapper.xml）：

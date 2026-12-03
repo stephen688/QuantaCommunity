@@ -9,6 +9,7 @@ import com.quanta.demo0.content.dto.ContentAdminQueryDTO;
 import com.quanta.demo0.content.dto.ContentAuditDTO;
 import com.quanta.demo0.platform.security.context.BaseContext;
 import com.quanta.demo0.content.entity.Content;
+import com.quanta.demo0.content.entity.ContentImage;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.answer.vo.AnswerSnapshotVO;
 import com.quanta.demo0.answer.service.AnswerCounterService;
@@ -23,10 +24,13 @@ import com.quanta.demo0.rag.vector.ContentVectorSyncService;
 import com.quanta.demo0.platform.common.result.PageResult;
 import com.quanta.demo0.platform.audit.service.AdminAuditRecorder;
 import com.quanta.demo0.content.service.AdminContentService;
+import com.quanta.demo0.moderation.service.AdminModerationService;
+import com.quanta.demo0.moderation.vo.ModerationRecordVO;
 import com.quanta.demo0.interaction.service.ContentInteractionService;
 import com.quanta.demo0.feed.service.ContentExposureService;
 import com.quanta.demo0.content.service.ContentDetailCacheInvalidator;
 import com.quanta.demo0.content.mq.producer.ContentEventProducer;
+import com.quanta.demo0.content.vo.AdminContentDetailVO;
 import com.quanta.demo0.search.mq.producer.SearchEventProducer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -108,6 +112,44 @@ public class AdminContentServiceImpl  implements AdminContentService {
 
     @Autowired
     private AdminAuditRecorder adminAuditRecorder;
+
+    @Autowired
+    private AdminModerationService adminModerationService;
+
+    /**
+     * 读取管理端帖子事实详情。
+     *
+     * <p>按 ID 直查主表并单独读取图片与机审驳回原因，保留待审、驳回和软删除行。
+     * 该方法不经过用户端详情缓存，因此不会记录浏览历史或触发任何投影副作用。</p>
+     *
+     * @param contentId 帖子 ID
+     * @return 管理端详情；主表不存在时返回 null
+     */
+    @Override
+    public AdminContentDetailVO getAdminDetail(Long contentId) {
+        Content content = contentMapper.selectAdminDetailById(contentId);
+        if (content == null) {
+            return null;
+        }
+
+        ModerationRecordVO moderation = adminModerationService.getLatest("CONTENT", contentId);
+        List<String> imageUrls = contentMapper.selectImagesBatchByContentIds(List.of(contentId)).stream()
+                .map(image -> image.getImageUrl())
+                .toList();
+        return AdminContentDetailVO.builder()
+                .contentId(content.getContentId())
+                .contentType(content.getContentType())
+                .title(content.getTitle())
+                .content(content.getContent())
+                .publishUserId(content.getPublishUserId())
+                .auditStatus(content.getAuditStatus())
+                .rejectReason(moderation == null ? null : moderation.getRejectReason())
+                .isDeleted(content.getIsDeleted())
+                .createTime(content.getCreateTime())
+                .updateTime(content.getUpdateTime())
+                .imageUrls(imageUrls)
+                .build();
+    }
 
 
         /**
@@ -198,6 +240,9 @@ public class AdminContentServiceImpl  implements AdminContentService {
             // 人工待审/驳回→通过也属于增量打标入口；仅可见内容，标签任务与审核同事务。
             if (auditDTO.getAuditResult() == 1 && Integer.valueOf(0).equals(content.getIsDeleted())) {
                 contentEventProducer.createContentTopicTagEvent(auditDTO.getContentId());
+                List<ContentImage> images = contentMapper.selectImagesBatchByContentIds(List.of(content.getContentId()));
+                contentEventProducer.createBotPostPublishedEvent(content,
+                        images == null ? List.of() : images.stream().map(ContentImage::getImageUrl).toList());
             }
 
             // 帖子审核状态和 ES 校准事件在同一个事务中提交。

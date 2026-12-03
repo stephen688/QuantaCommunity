@@ -43,4 +43,20 @@ class ReadPathCachePropertiesTest {
 
         assertThrows(IllegalStateException.class, properties::validate);
     }
+
+    @Test
+    void refreshMustBeEarlierThanTheShortestJitteredTtlAndCanBeDisabled() {
+        ReadPathCacheProperties properties = new ReadPathCacheProperties();
+        properties.getContentDetail().setRedisTtlSeconds(60L);
+        properties.getContentDetail().setRedisTtlJitterSeconds(10L);
+
+        properties.getContentDetail().setRefreshAheadSeconds(50L);
+        assertThrows(IllegalStateException.class, properties::validate);
+        properties.getContentDetail().setRefreshAheadSeconds(-1L);
+        assertThrows(IllegalStateException.class, properties::validate);
+        properties.getContentDetail().setRefreshAheadSeconds(49L);
+        assertDoesNotThrow(properties::validate);
+        properties.getContentDetail().setRefreshAheadSeconds(0L);
+        assertDoesNotThrow(properties::validate);
+    }
 }

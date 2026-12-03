@@ -4,10 +4,12 @@ import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
 import com.quanta.demo0.platform.security.context.BaseContext;
 import com.quanta.demo0.notification.entity.Notification;
+import com.quanta.demo0.notification.enums.NotificationCategory;
 import com.quanta.demo0.notification.enums.NotificationType;
 import com.quanta.demo0.platform.common.exception.NoFoundException;
 import com.quanta.demo0.notification.mapper.NotificationMapper;
 import com.quanta.demo0.notification.service.NotificationService;
+import com.quanta.demo0.notification.vo.NotificationUnreadCountsVO;
 import com.quanta.demo0.notification.vo.NotificationVO;
 import com.quanta.demo0.platform.common.result.PageVO;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,14 +52,28 @@ public class NotificationServiceImpl implements NotificationService {
      */
     @Override
     public PageVO<NotificationVO> pageNotifications(Integer page, Integer pageSize) {
+        return pageNotifications(page, pageSize, null);
+    }
+
+    /**
+     * 分页查询当前用户通知，可按已知分类过滤。
+     *
+     * @param page 页码
+     * @param pageSize 每页数量
+     * @param category like/follow/comment/audit/other；为空或不支持时保持历史全量查询
+     * @return 分页通知列表
+     */
+    @Override
+    public PageVO<NotificationVO> pageNotifications(Integer page, Integer pageSize, String category) {
         //1.获取当前用户id
         // 身份取自登录态（BaseContext），接口不接 userId 参数，杜绝越权查他人通知
         Long userId = BaseContext.getCurrentId();
+        String normalizedCategory = NotificationCategory.normalize(category);
         //2.查询通知列表（分页）
         // PageHelper.startPage 用 ThreadLocal 拦截紧随其后的第一条 SQL 拼 LIMIT，
         // 返回的 Page 是 ArrayList 子类，额外携带 total，取总数不必再 count 一次
         PageHelper.startPage(page, pageSize);
-        Page<Notification> notifications = notificationMapper.pageByUserId(userId);
+        Page<Notification> notifications = notificationMapper.pageByUserId(userId, normalizedCategory);
         //3.获取总记录数和实例对象
         List<Notification> notificationList = notifications.getResult();
         long total = notifications.getTotal();
@@ -86,6 +102,16 @@ public class NotificationServiceImpl implements NotificationService {
         Long userId = BaseContext.getCurrentId();
 
         return notificationMapper.countUnreadByUserId(userId);
+    }
+
+    /**
+     * 查询当前用户五类未读通知数。
+     *
+     * @return 一次 SQL 聚合得到的 like/follow/comment/audit/other 计数
+     */
+    @Override
+    public NotificationUnreadCountsVO getUnreadCounts() {
+        return notificationMapper.countUnreadByCategory(BaseContext.getCurrentId());
     }
 
     @Override

@@ -2,6 +2,82 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
 <mapper namespace="com.quanta.demo0.notification.mapper.NotificationMapper">
 
+    <resultMap id="unreadCountsResultMap"
+               type="com.quanta.demo0.notification.vo.NotificationUnreadCountsVO">
+        <result property="like" column="like_count" javaType="java.lang.Long"/>
+        <result property="follow" column="follow_count" javaType="java.lang.Long"/>
+        <result property="comment" column="comment_count" javaType="java.lang.Long"/>
+        <result property="audit" column="audit_count" javaType="java.lang.Long"/>
+        <result property="other" column="other_count" javaType="java.lang.Long"/>
+    </resultMap>
+
+    <sql id="likeTypes">'LIKE_CONTENT', 'LIKE_COMMENT', 'LIKE_ANSWER'</sql>
+    <sql id="followTypes">'USER_FOLLOW'</sql>
+    <sql id="commentTypes">'COMMENT_ON_CONTENT', 'COMMENT_ON_ANSWER', 'COMMENT_REPLY', 'ANSWER_ACCEPTED'</sql>
+    <sql id="auditTypes">
+        'CONTENT_AUDIT_RESULT', 'ANSWER_AUDIT_RESULT', 'CONTENT_REPORT_RESULT',
+        'COMMENT_REPORT_RESULT', 'IDENTITY_AUDIT_RESULT'
+    </sql>
+    <sql id="classifiedTypes">
+        <include refid="likeTypes"/>, <include refid="followTypes"/>,
+        <include refid="commentTypes"/>, <include refid="auditTypes"/>
+    </sql>
+
+    <select id="pageByUserId" resultType="com.quanta.demo0.notification.entity.Notification">
+        SELECT *
+        FROM tb_notification
+        WHERE recipient_user_id = #{userId}
+          AND is_deleted = 0
+        <if test="category != null and category != ''">
+            <choose>
+                <when test="category == 'like'">
+                    AND type IN (<include refid="likeTypes"/>)
+                </when>
+                <when test="category == 'follow'">
+                    AND type IN (<include refid="followTypes"/>)
+                </when>
+                <when test="category == 'comment'">
+                    AND type IN (<include refid="commentTypes"/>)
+                </when>
+                <when test="category == 'audit'">
+                    AND type IN (<include refid="auditTypes"/>)
+                </when>
+                <when test="category == 'other'">
+                    AND type NOT IN (<include refid="classifiedTypes"/>)
+                </when>
+            </choose>
+        </if>
+        ORDER BY create_time DESC, id DESC
+    </select>
+
+    <select id="countUnreadByCategory" resultMap="unreadCountsResultMap">
+        SELECT
+            COALESCE(SUM(CASE
+                WHEN type IN (<include refid="likeTypes"/>) THEN 1
+                ELSE 0
+            END), 0) AS like_count,
+            COALESCE(SUM(CASE
+                WHEN type IN (<include refid="followTypes"/>) THEN 1
+                ELSE 0
+            END), 0) AS follow_count,
+            COALESCE(SUM(CASE
+                WHEN type IN (<include refid="commentTypes"/>) THEN 1
+                ELSE 0
+            END), 0) AS comment_count,
+            COALESCE(SUM(CASE
+                WHEN type IN (<include refid="auditTypes"/>) THEN 1
+                ELSE 0
+            END), 0) AS audit_count,
+            COALESCE(SUM(CASE
+                WHEN type NOT IN (<include refid="classifiedTypes"/>) THEN 1
+                ELSE 0
+            END), 0) AS other_count
+        FROM tb_notification
+        WHERE recipient_user_id = #{userId}
+          AND is_read = 0
+          AND is_deleted = 0
+    </select>
+
     <insert id="insert" keyProperty="id" useGeneratedKeys="true">
         insert into tb_notification
         (recipient_user_id, actor_user_id, type, content, payload, is_read, create_time, update_time, is_deleted)

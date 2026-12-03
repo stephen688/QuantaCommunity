@@ -37,7 +37,7 @@ import static org.mockito.Mockito.when;
 /**
  * BrowseBehaviorSyncTask 的浏览对账测试（推荐流个性化 D3/D11/D12）。
  * 断言：扫表 → 稳定 eventId 转发 VIEW 事件 → 全批成功后推进 watermark；
- * 发送异常不推进 watermark（下轮重扫由 Inbox 幂等消化）；
+ * 登记异常不推进 watermark（下轮重扫由 Outbox 幂等登记）；
  * 抢锁失败直接跳过；watermark 脏数据按零起步防御。
  * Mapper 造数对齐真实唯一键 (user_id, content_id, browse_date)：
  * 同一对跨天多行是常态数据形态，NOT EXISTS 过滤后只保留首看行。

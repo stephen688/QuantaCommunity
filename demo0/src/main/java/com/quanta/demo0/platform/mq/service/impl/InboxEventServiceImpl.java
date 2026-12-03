@@ -1,5 +1,7 @@
 package com.quanta.demo0.platform.mq.service.impl;
 
+import com.quanta.demo0.user.mq.message.UserAccessSyncMessage;
+
 import com.quanta.demo0.platform.mq.entity.InboxEvent;
 import com.quanta.demo0.platform.mq.entity.OutboxEvent;
 import com.quanta.demo0.platform.mq.enums.InboxAcquireResult;
@@ -191,6 +193,21 @@ public class InboxEventServiceImpl implements InboxEventService {
         int updatedRows = inboxEventMapper.claimExpired(consumerName, eventId, instanceId, lockedUntil, now);
 
         return updatedRows == 1 ? InboxAcquireResult.ACQUIRED : InboxAcquireResult.BUSY;
+    }
+
+    /** 账号同步沿用现有 Inbox 幂等与租约。 */
+    @Override
+    @Transactional
+    public InboxAcquireResult acquire(String consumerName, String instanceId, UserAccessSyncMessage message) {
+        return acquireEvent(consumerName, instanceId, message.getEventId(), message.getEventType(),
+                UserAccessSyncMessage.AGGREGATE_TYPE, message.getUserId(),
+                message.getRetryCount() == null ? 0 : message.getRetryCount());
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public InboxEvent find(String consumerName, String eventId) {
+        return inboxEventMapper.selectByConsumerAndEvent(consumerName, eventId);
     }
 
     /**

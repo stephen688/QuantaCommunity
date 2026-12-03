@@ -227,6 +227,17 @@ public interface CommentMapper {
     @Select("SELECT COUNT(*) " + BOT_VISIBLE_FLOORS)
     long countBotFloors(@Param("postId") Long postId);
 
+    /** 读取可见评论；专业区只读取可见回答下的评论。 */
+    List<ContentComment> selectBotVisibleCommentsForPost(
+            @Param("postId") Long postId, @Param("contentType") Integer contentType);
+
+    /** 统计历史 Bot 一级评论，软删后仍占用主动回复名额。 */
+    long countBotRootCommentsByContentId(@Param("contentId") Long contentId, @Param("botUserId") Long botUserId);
+
+    /** 供写事务在锁住主帖后读取最新历史，避免沿用旧事务快照。 */
+    long countBotRootCommentsByContentIdForUpdate(
+            @Param("contentId") Long contentId, @Param("botUserId") Long botUserId);
+
     // 批量查评论图片：一次 IN 查询按 commentId 取回，供 bot 组装节点时防 N+1
     List<CommentImage> selectImagesByCommentIds(@Param("commentIds") List<Long> commentIds);
 }

@@ -31,6 +31,10 @@
         </trim>
     </insert>
 
+    <select id="getByIdForUpdate" resultType="com.quanta.demo0.user.entity.User">
+        SELECT * FROM tb_user WHERE id = #{id} FOR UPDATE
+    </select>
+
     <update id="updateById">
         update tb_user
         <set>

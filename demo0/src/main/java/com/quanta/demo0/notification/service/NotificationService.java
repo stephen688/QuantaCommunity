@@ -1,6 +1,7 @@
 package com.quanta.demo0.notification.service;
 
 import com.quanta.demo0.notification.vo.NotificationVO;
+import com.quanta.demo0.notification.vo.NotificationUnreadCountsVO;
 import com.quanta.demo0.platform.common.result.PageVO;
 
 /**
@@ -14,7 +15,11 @@ import com.quanta.demo0.platform.common.result.PageVO;
 public interface NotificationService {
     PageVO<NotificationVO> pageNotifications(Integer page, Integer pageSize);
 
+    PageVO<NotificationVO> pageNotifications(Integer page, Integer pageSize, String category);
+
     Integer getUnreadCount();
+
+    NotificationUnreadCountsVO getUnreadCounts();
 
     void markAsRead(Long id);
 

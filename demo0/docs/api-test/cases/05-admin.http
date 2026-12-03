@@ -65,6 +65,18 @@ authorization: {{adminToken}}
       return;
     }
     client.assert(response.body.code === 200);
+    client.assert(response.body.data.status === "SYNCING" && !!response.body.data.eventId);
+  });
+%}
+
+### P6-04a 重跑此请求，等封禁同步显示 APPLIED 后再测试登录
+GET {{baseUrl}}/admin/user/{{userBId}}/access-sync
+authorization: {{adminToken}}
+
+> {%
+  client.test("封禁同步完成", function () {
+    client.assert(response.body.code === 200);
+    client.assert(response.body.data.accountStatus === 1 && response.body.data.status === "APPLIED");
   });
 %}
 
@@ -91,6 +103,18 @@ authorization: {{adminToken}}
   client.test("P6-06 unban user B", function () {
     if (!"{{userBId}}") { return; }
     client.assert(response.body.code === 200);
+    client.assert(response.body.data.status === "SYNCING" && !!response.body.data.eventId);
+  });
+%}
+
+### P6-06a 重跑此请求，等解封同步显示 APPLIED 后再用 test2 重新登录
+GET {{baseUrl}}/admin/user/{{userBId}}/access-sync
+authorization: {{adminToken}}
+
+> {%
+  client.test("解封同步完成", function () {
+    client.assert(response.body.code === 200);
+    client.assert(response.body.data.accountStatus === 0 && response.body.data.status === "APPLIED");
   });
 %}
 

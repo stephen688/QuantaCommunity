@@ -229,4 +229,30 @@
     </select>
 
 
+    <select id="pageBrowse" resultType="com.quanta.demo0.content.entity.Content">
+        SELECT c.* FROM tb_content c
+        WHERE c.is_deleted = 0 AND c.audit_status = 1
+        <if test="query.contentType != null">
+            AND c.content_type = #{query.contentType}
+        </if>
+        <if test="query.topicId != null">
+            AND JSON_CONTAINS(c.tags, JSON_QUOTE(#{query.topicId}))
+        </if>
+        <if test="query.answerStatus == 'UNANSWERED'">
+            AND NOT EXISTS (
+                SELECT 1 FROM tb_question_answer a
+                WHERE a.question_id = c.content_id AND a.audit_status = 1 AND a.is_deleted = 0
+                  AND a.user_id &gt; 0
+                  <if test="botUserId != null">AND a.user_id &lt;&gt; #{botUserId}</if>
+            )
+        </if>
+        <if test="query.answerStatus == 'ACCEPTED'">
+            AND EXISTS (
+                SELECT 1 FROM tb_question_answer a
+                WHERE a.question_id = c.content_id AND a.audit_status = 1 AND a.is_deleted = 0
+                  AND a.is_accepted = 1
+            )
+        </if>
+        ORDER BY <if test="query.sort == 'HOT'">c.liked DESC,</if> c.create_time DESC, c.content_id DESC
+    </select>
 </mapper>

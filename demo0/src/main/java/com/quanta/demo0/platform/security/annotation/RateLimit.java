@@ -6,7 +6,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 当前登录用户维度的接口限流。
+ * 当前登录用户维度的接口限流；指定入口可叠加配置中的 IP 与场景共享额度。
  */
 @Target(ElementType.METHOD)// 方法级注解
 @Retention(RetentionPolicy.RUNTIME)// 运行时注解
@@ -32,4 +32,7 @@ public @interface RateLimit {
      * Redis异常时是否拒绝请求。
      */
     boolean failClosed() default true;// Redis异常时是否拒绝请求。
+
+    /** 是否接入配置中的 IP 与场景共享额度；默认保留原用户限流。 */
+    boolean multiDimension() default false;
 }

@@ -34,6 +34,10 @@ public interface ContentIndexService {
     /** 关键词分页检索；高亮与 esSearchScore 在返回的文档上回填。 */
     Page<ContentDocument> searchContent(String keyword, Integer contentType, Integer current, Integer pageSize);
 
+    /** 使用用户明确选择的全局排序查询内容索引。 */
+    Page<ContentDocument> searchContent(String keyword, Integer contentType, Integer current, Integer pageSize,
+                                        String orderBy);
+
     /**
      * 全量重建：分页扫 MySQL 全表重写 content 索引，返回统计与是否完成。
      * 【现状】主代码没有 HTTP/Controller 入口，当前唯一调用方是

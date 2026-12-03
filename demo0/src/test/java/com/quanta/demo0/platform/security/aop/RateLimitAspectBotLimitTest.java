@@ -45,6 +45,10 @@ class RateLimitAspectBotLimitTest {
 
     private final RateLimit annotation = new RateLimit() {
         @Override
+        public boolean multiDimension() {
+            return false;
+        }
+        @Override
         public Class<? extends java.lang.annotation.Annotation> annotationType() {
             return RateLimit.class;
         }
@@ -96,6 +100,10 @@ class RateLimitAspectBotLimitTest {
 
     private RateLimit annotationWithoutBotLimit() {
         return new RateLimit() {
+            @Override
+            public boolean multiDimension() {
+                return false;
+            }
             @Override
             public Class<? extends java.lang.annotation.Annotation> annotationType() {
                 return RateLimit.class;

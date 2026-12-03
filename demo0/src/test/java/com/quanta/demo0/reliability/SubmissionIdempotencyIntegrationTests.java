@@ -85,6 +85,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "quanta.moderation.targets.answer.disabled-policy=PENDING",
                 "quanta.moderation.targets.comment.enabled=false",
                 "quanta.moderation.targets.comment.disabled-policy=APPROVED",
+                "quanta.wechat.web-login-enabled=false",
                 "quanta.wechat.appid=submission-runtime-test",
                 "quanta.wechat.secret=submission-runtime-test"
         }
@@ -224,6 +225,47 @@ class SubmissionIdempotencyIntegrationTests {
     @AfterEach
     void clearRedisAfterTest() {
         clearRedis();
+    }
+
+    @Test
+    void disabledWebLoginReturnsAnExplicitStatusOnAllEntryPoints() {
+        String base = "/user/web-login/challenges";
+        var create = restTemplate.postForEntity(base, Map.of(), String.class);
+        var exchange = restTemplate.postForEntity(base + "/code/exchange", Map.of("browserProof", "unused"), String.class);
+        var confirm = postWithoutIdempotency(base + "/code/confirm", normalToken(VIEWER_ID), Map.of());
+        for (var response : List.of(create, exchange, confirm)) {
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_IMPLEMENTED);
+            assertThat(json(response).path("code").asInt()).isEqualTo(501);
+            assertThat(response.getHeaders().getCacheControl()).contains("no-store");
+        }
+    }
+
+    @Test
+    void systemNotificationsAreFilteredBeforePagingAndMatchUnreadCounts() {
+        LocalDateTime now = LocalDateTime.now();
+        String insert = """
+                INSERT INTO tb_notification (recipient_user_id, actor_user_id, type, content, create_time, is_read, is_deleted)
+                VALUES (?, ?, ?, ?, ?, 0, 0)
+                """;
+        jdbcTemplate.update(insert, VIEWER_ID, AUTHOR_ID, "SYSTEM_NOTICE", "较早的系统消息", now.minusMinutes(3));
+        jdbcTemplate.update(insert, VIEWER_ID, AUTHOR_ID, "SYSTEM_NOTICE", "较新的系统消息", now.minusMinutes(2));
+        jdbcTemplate.update(insert, OTHER_USER_ID, AUTHOR_ID, "SYSTEM_NOTICE", "其他账号的消息", now);
+        jdbcTemplate.update(insert, VIEWER_ID, AUTHOR_ID, "ANSWER_ACCEPTED", "回答已被采纳", now);
+        for (int i = 0; i < 21; i++) {
+            jdbcTemplate.update(insert, VIEWER_ID, AUTHOR_ID, "LIKE_CONTENT", "更近期的点赞", now.plusSeconds(i));
+        }
+
+        String token = normalToken(VIEWER_ID);
+        String path = "/notification/list?category=other&pageSize=1&page=";
+        JsonNode first = rootResponseBody(get(path + 1, token, "unused"));
+        JsonNode second = rootResponseBody(get(path + 2, token, "unused"));
+        assertThat(first.path("list").get(0).path("content").asText()).isEqualTo("较新的系统消息");
+        assertThat(first.path("hasMore").asBoolean()).isTrue();
+        assertThat(second.path("list").get(0).path("content").asText()).isEqualTo("较早的系统消息");
+        assertThat(second.path("hasMore").asBoolean()).isFalse();
+        JsonNode unread = rootResponseBody(get("/notification/unreadCounts", token, "unused"));
+        assertThat(unread.path("other").asInt()).isEqualTo(2);
+        assertThat(unread.path("comment").asInt()).isEqualTo(1);
     }
 
     @Test

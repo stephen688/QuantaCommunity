@@ -125,24 +125,7 @@ public class EsRecallService {
             if (contentType == null || contentType == 2) {
                 List<AnswerDocument> answerDocs = answerSearchService.searchAnswers(query, topK);
                 if (answerDocs != null && !answerDocs.isEmpty()) {
-                    for (AnswerDocument doc : answerDocs) {
-                        String contentSnippet = doc.getAnswerContent() != null && doc.getAnswerContent().length() > 200
-                                ? doc.getAnswerContent().substring(0, 200)
-                                : doc.getAnswerContent();
-
-                        RagCandidate candidate = RagCandidate.builder()
-                                .docKind("ANSWER")
-                                .contentId(doc.getQuestionId())
-                                .answerId(doc.getAnswerId())
-                                .title(doc.getQuestionTitle())
-                                .contentSnippet(contentSnippet)
-                                .esScore(doc.getEsSearchScore() != null ? doc.getEsSearchScore() : 0.0)
-                                .source("ES")
-                                .fusionScore(null)
-                                .vectorScore(null)
-                                .build();
-                        candidates.add(candidate);
-                    }
+                    answerDocs.stream().map(this::toAnswerCandidate).forEach(candidates::add);
                 }
             }
 
@@ -154,5 +137,28 @@ public class EsRecallService {
             log.error("ES 召回失败：查询执行异常", e);
             return List.of();
         }
+    }
+
+    /** 按 ES 排名召回已采纳回答，保留回答 ID 供权威回源。 */
+    public List<RagCandidate> recallAcceptedAnswers(String query, int topK) {
+        return answerSearchService.recallAcceptedAnswers(query, topK).stream()
+                .map(this::toAnswerCandidate)
+                .toList();
+    }
+
+    private RagCandidate toAnswerCandidate(AnswerDocument doc) {
+        String snippet = doc.getAnswerContent();
+        if (snippet != null && snippet.length() > 200) {
+            snippet = snippet.substring(0, 200);
+        }
+        return RagCandidate.builder()
+                .docKind("ANSWER")
+                .contentId(doc.getQuestionId())
+                .answerId(doc.getAnswerId())
+                .title(doc.getQuestionTitle())
+                .contentSnippet(snippet)
+                .esScore(doc.getEsSearchScore() != null ? doc.getEsSearchScore() : 0.0)
+                .source("ES")
+                .build();
     }
 }

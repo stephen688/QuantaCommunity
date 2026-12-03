@@ -260,6 +260,43 @@ Content-Type: application/json
   });
 %}
 
+### B1-08 新版知识库存 → 合格的已采纳人类回答，按源 ID 游标分页
+GET {{baseUrl}}/bot/content/knowledge?kind=ANSWER&afterId=0&pageSize=1
+Authorization: Bearer {{botToken}}
+
+> {%
+  client.test("B1-08 knowledge inventory", function () {
+    client.assert(response.status === 200 && response.body.code === 200);
+    var data = response.body.data;
+    client.assert(Array.isArray(data.items) && data.items.length <= 1);
+    client.assert(typeof data.hasMore === "boolean" && data.nextAfterId != null);
+    if (data.items.length) {
+      var source = data.items[0];
+      client.assert(source.docKind === "ANSWER" && source.docId.indexOf("answer:") === 0);
+      client.assert(typeof source.sourceVersion === "string" && source.sourceVersion.length > 0);
+      client.global.set("botKnowledgeAnswerDocId", source.docId);
+    }
+  });
+%}
+
+### B1-09 新版回源 → 只返回当前仍有资格的知识来源（先运行 B1-08）
+POST {{baseUrl}}/bot/content/knowledge/resolve
+Authorization: Bearer {{botToken}}
+Content-Type: application/json
+
+{"sources":[{"docKind":"ANSWER","docId":"{{botKnowledgeAnswerDocId}}"}]}
+
+> {%
+  client.test("B1-09 resolve current knowledge source", function () {
+    client.assert(response.status === 200 && response.body.code === 200);
+    var docs = response.body.data;
+    client.assert(Array.isArray(docs) && docs.length <= 1);
+    if (docs.length) {
+      client.assert(docs[0].docId === client.global.get("botKnowledgeAnswerDocId"));
+    }
+  });
+%}
+
 ###############################################################################
 # B2 — 单条真实 E2E（提交后手动等待异步链路，再执行 B2-02~B2-04）
 ###############################################################################

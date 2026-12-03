@@ -3,6 +3,7 @@ package com.quanta.demo0.content.mq.producer;
 import com.quanta.demo0.content.entity.Content;
 import com.quanta.demo0.content.exception.ContentFailedException;
 import com.quanta.demo0.content.mq.message.ContentTopicTagMessage;
+import com.quanta.demo0.content.mq.message.BotPostPublishedMessage;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.feed.mq.producer.FeedEventProducer;
 import com.quanta.demo0.moderation.enums.ModerationTargetType;
@@ -16,6 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -156,6 +161,36 @@ public class ContentEventProducer {
                     ModerationTargetType.CONTENT.name(),
                     contentId,
                     message);
+        } catch (OutboxEventAppender.PayloadTooLargeException exception) {
+            throw payloadTooLarge(exception);
+        }
+    }
+
+    /** 与审核事务一起登记公开新帖，同一个帖子始终使用同一个事件 ID。 */
+    @Transactional
+    public String createBotPostPublishedEvent(Content content, List<String> imageUrls) {
+        requireContent(content, "Bot 新帖发布事件");
+        Long postId = content.getContentId();
+        String eventId = UUID.nameUUIDFromBytes(
+                ("bot-post-published-v1:" + postId).getBytes(StandardCharsets.UTF_8)).toString();
+        String eventType = OutboxEventType.BOT_POST_PUBLISHED.getCode();
+        BotPostPublishedMessage message = BotPostPublishedMessage.builder()
+                .eventId(eventId)
+                .eventType(eventType)
+                .occurredAt(OffsetDateTime.now(ZoneId.of("Asia/Shanghai"))
+                        .truncatedTo(ChronoUnit.SECONDS)
+                        .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                .retryCount(0)
+                .postId(postId)
+                .authorUserId(content.getPublishUserId())
+                .contentType(content.getContentType())
+                .title(content.getTitle())
+                .content(content.getContent())
+                .images(List.copyOf(imageUrls))
+                .build();
+        try {
+            return outboxEventAppender.appendIfAbsent(
+                    eventId, eventType, ModerationTargetType.CONTENT.name(), postId, message);
         } catch (OutboxEventAppender.PayloadTooLargeException exception) {
             throw payloadTooLarge(exception);
         }

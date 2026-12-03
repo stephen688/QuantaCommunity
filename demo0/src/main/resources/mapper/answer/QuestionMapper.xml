@@ -86,4 +86,16 @@
         ORDER BY answer_id ASC
         LIMIT #{offset}, #{limit}
     </select>
+    <sql id="botAnswerHistory">
+        FROM tb_question_answer
+        WHERE question_id = #{questionId} AND user_id = #{botUserId}
+    </sql>
+
+    <select id="countBotAnswersByQuestionId" resultType="long">
+        SELECT COUNT(*) <include refid="botAnswerHistory"/>
+    </select>
+
+    <select id="countBotAnswersByQuestionIdForUpdate" resultType="long" useCache="false" flushCache="true">
+        SELECT COUNT(*) <include refid="botAnswerHistory"/> FOR UPDATE
+    </select>
 </mapper>

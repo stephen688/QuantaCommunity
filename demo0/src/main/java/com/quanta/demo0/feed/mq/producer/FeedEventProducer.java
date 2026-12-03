@@ -144,7 +144,7 @@ public class FeedEventProducer {
     }
 
     /**
-     * 创建用户行为画像更新事件，允许浏览对账任务传入稳定 eventId。
+     * 创建用户行为画像更新事件；稳定 eventId 重复登记时保留已有 Outbox 记录。
      */
     @Transactional
     public String createUserBehaviorEvent(Long userId, Long contentId, String behaviorType, String eventId) {
@@ -165,6 +165,15 @@ public class FeedEventProducer {
                 .retryCount(0)
                 .build();
         try {
+            // 浏览对账可因水位未推进而重扫，原子去重登记；真实数据库异常仍向外传播。
+            if (eventId != null) {
+                return outboxEventAppender.appendIfAbsent(
+                        finalEventId,
+                        OutboxEventType.USER_BEHAVIOR_REQUESTED.getCode(),
+                        "USER",
+                        userId,
+                        message);
+            }
             return outboxEventAppender.append(
                     finalEventId,
                     OutboxEventType.USER_BEHAVIOR_REQUESTED.getCode(),

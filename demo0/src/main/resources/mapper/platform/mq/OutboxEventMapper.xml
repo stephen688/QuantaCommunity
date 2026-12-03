@@ -297,11 +297,38 @@
         ORDER BY retry_count ASC
     </select>
 
+    <select id="selectLatestUserAccessSync" resultType="com.quanta.demo0.platform.mq.entity.OutboxEvent">
+        SELECT id, event_id, status
+        FROM tb_outbox_event
+        WHERE aggregate_type = 'USER_ACCESS' AND aggregate_id = #{userId}
+          AND event_type = 'USER_ACCESS_SYNC_REQUESTED'
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectLatestUserBanId" resultType="java.lang.Long">
+        SELECT id FROM tb_outbox_event
+        WHERE aggregate_type = 'USER_ACCESS' AND aggregate_id = #{userId}
+          AND event_type = 'USER_ACCESS_SYNC_REQUESTED'
+          AND JSON_EXTRACT(payload, '$.accountStatus') = 1
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
     <delete id="deleteCompletedBefore">
         DELETE outbox
         FROM tb_outbox_event outbox
+        LEFT JOIN tb_outbox_event newer
+          ON outbox.event_type = 'USER_ACCESS_SYNC_REQUESTED'
+         AND newer.aggregate_type = outbox.aggregate_type
+         AND newer.aggregate_id = outbox.aggregate_id
+         AND newer.event_type = outbox.event_type
+         AND newer.id &gt; outbox.id
+         AND (JSON_EXTRACT(outbox.payload, '$.accountStatus') = 0
+              OR JSON_EXTRACT(newer.payload, '$.accountStatus') = 1)
         WHERE outbox.status = 'SENT'
           AND outbox.sent_time &lt; #{before}
+          AND (outbox.event_type != 'USER_ACCESS_SYNC_REQUESTED' OR newer.id IS NOT NULL)
           AND NOT EXISTS (
               SELECT 1
               FROM tb_inbox_event inbox

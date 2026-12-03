@@ -3,6 +3,9 @@ package com.quanta.demo0.content.service.impl;
 import cn.hutool.core.util.BooleanUtil;
 import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
+import com.quanta.demo0.content.dto.ContentBrowseQueryDTO;
+import com.quanta.demo0.feed.service.TopicCatalog;
+import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import com.quanta.demo0.content.entity.Content;
 import com.quanta.demo0.content.entity.ContentImage;
 import com.quanta.demo0.content.enums.ContentDetailState;
@@ -58,6 +61,8 @@ public class ContentQueryServiceImpl implements ContentQueryService {
     private ContentDetailDataLoader contentDetailDataLoader;
     @Autowired
     private AuthorProfileCache authorProfileCache;
+    @Autowired
+    private QuantabotProperties quantabotProperties;
 
     /**
      * 帖子详情 —— 读路径缓存的"组装车间"。
@@ -422,25 +427,20 @@ public class ContentQueryServiceImpl implements ContentQueryService {
         int pageNum = current == null || current <= 0 ? 1 : current;
         int pageSize = size == null || size <= 0 ? 10 : size;
         Page<Long> page = browseHistoryService.pageContentIds(userId, pageNum, pageSize);
-        List<Long> ids = page == null || page.getResult() == null ? List.of() : page.getResult();
-        if (ids.isEmpty()) {
-            return PageVO.<ContentVO>builder()
-                    .list(new ArrayList<>())
-                    .pageSize(pageSize)
-                    .pageNum(pageNum)
-                    .totalPage(0)
-                    .total(0L)
-                    .hasMore(false)
-                    .build();
-        }
-        List<Content> visible = contentMapper.selectBatchIds(ids).stream()
+        List<Long> ids = page == null ? List.of() : page.getResult();
+        List<Content> rows = ids.isEmpty() ? List.of() : contentMapper.selectBatchIds(ids);
+        Map<Long, Content> visibleById = rows.stream()
                 .filter(content -> Integer.valueOf(0).equals(content.getIsDeleted()))
                 .filter(content -> AuditStatus.APPROVED.getCode().equals(content.getAuditStatus()))
+                .collect(java.util.stream.Collectors.toMap(Content::getContentId, content -> content));
+        List<Content> visible = ids.stream()
+                .map(visibleById::get)
+                .filter(java.util.Objects::nonNull)
                 .toList();
         List<ContentVO> voList = assembleContentVOs(visible);
         fillPersonalListImages(voList);
-        long total = visible.size();
-        int totalPages = (int) Math.ceil(total / (double) pageSize);
+        long total = page == null ? 0L : page.getTotal();
+        int totalPages = page == null ? 0 : page.getPages();
         return PageVO.<ContentVO>builder()
                 .list(voList)
                 .pageSize(pageSize)
@@ -454,6 +454,37 @@ public class ContentQueryServiceImpl implements ContentQueryService {
     @Override
     public PageVO<ContentVO> pageUserPublicContents(Long userId, Integer current, Integer size) {
         return pageQuery(userId, current, size, () -> contentMapper.pageUserPublicContents(userId), true);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public PageVO<ContentVO> browse(ContentBrowseQueryDTO query) {
+        String topicId = query.getTopicId();
+        Integer type = query.getContentType();
+        if (topicId == null && type == null) {
+            throw new ContentFailedException("请选择内容类型或话题");
+        }
+        if (topicId != null && TopicCatalog.topics().stream().noneMatch(topic -> topic.id().equals(topicId))) {
+            throw new ContentFailedException("话题无效");
+        }
+        if (type != null && type != 1 && type != 2) {
+            throw new ContentFailedException("内容类型无效");
+        }
+        String answerStatus = query.getAnswerStatus();
+        if (!"ALL".equals(answerStatus) && (!Integer.valueOf(2).equals(type)
+                || !("UNANSWERED".equals(answerStatus) || "ACCEPTED".equals(answerStatus)))) {
+            throw new ContentFailedException("回答状态无效");
+        }
+        String sort = query.getSort();
+        if (!"NEW".equals(sort) && !"HOT".equals(sort)) {
+            throw new ContentFailedException("排序方式无效");
+        }
+        Integer size = query.getSize();
+        if (size == null || size < 1 || size > 20 || query.getCurrent() == null || query.getCurrent() < 1) {
+            throw new ContentFailedException("分页参数无效");
+        }
+        return pageContentQuery(query.getCurrent(), size,
+                () -> contentMapper.pageBrowse(query, quantabotProperties.getBotUserId()), true);
     }
 
     /**
@@ -473,6 +504,11 @@ public class ContentQueryServiceImpl implements ContentQueryService {
         if (userId == null) {
             throw new ContentFailedException("userId不能为空");
         }
+        return pageContentQuery(current, size, query, includeImages);
+    }
+
+    private PageVO<ContentVO> pageContentQuery(Integer current, Integer size,
+                                               java.util.function.Supplier<Page<Content>> query, boolean includeImages) {
         int pageNum = current == null || current <= 0 ? 1 : current;
         int pageSize = size == null || size <= 0 ? 10 : size;
         PageHelper.startPage(pageNum, pageSize);

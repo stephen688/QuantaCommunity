@@ -3,6 +3,7 @@ package com.quanta.demo0.comment.service;
 import com.quanta.demo0.comment.vo.BotCommentChainVO;
 import com.quanta.demo0.comment.vo.BotCommentHistoryVO;
 import com.quanta.demo0.comment.vo.BotCommentTreeVO;
+import com.quanta.demo0.comment.vo.BotPostContextVO;
 
 /** bot 系统账号使用的只读评论接口（C-2）。 */
 /*
@@ -13,6 +14,9 @@ public interface BotCommentService {
 
     /** 评论链：从指定评论沿祖先（replyCommentId 优先，其次 parentId）回溯到根，输出时间正序对话链。 */
     BotCommentChainVO getChain(Long commentId);
+
+    /** 读取可见主帖及公开回复现场，另外报告永久主动回复历史。 */
+    BotPostContextVO getPostContext(Long postId);
 
     /** 评论历史：某用户在某帖子下的全部可见评论，时间正序分页。 */
     BotCommentHistoryVO getHistory(Long userId, Long postId, int pageNum, int pageSize);

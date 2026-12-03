@@ -86,8 +86,13 @@ public class ContentSearchServiceImpl implements ContentSearchService {
         // 代码里 Builder 创建的对象生效，HTTP GET 绑定走无参构造 + setter，仍需这里兜底。
         int current = searchDTO.getCurrent() == null || searchDTO.getCurrent() <= 0 ? 1 : searchDTO.getCurrent();
         int pageSize = searchDTO.getPageSize() == null || searchDTO.getPageSize() <= 0 ? 10 : searchDTO.getPageSize();
-        Page<ContentDocument> page = contentIndexService.searchContent(
-                keyword, searchDTO.getContentType(), current, pageSize);
+        String orderBy = searchDTO.getOrderBy();
+        if (orderBy != null && !List.of("relevance", "latest", "hot").contains(orderBy)) {
+            throw new SearchFailedException("排序方式无效");
+        }
+        Page<ContentDocument> page = orderBy == null
+                ? contentIndexService.searchContent(keyword, searchDTO.getContentType(), current, pageSize)
+                : contentIndexService.searchContent(keyword, searchDTO.getContentType(), current, pageSize, orderBy);
         List<ContentDocument> contents = page.getResult();
         // 历史记录在拿到结果后写入：即使命中 0 条也记（"用户搜过这个词"与结果多少无关）。
         recordHistory(BaseContext.getCurrentId(), keyword);

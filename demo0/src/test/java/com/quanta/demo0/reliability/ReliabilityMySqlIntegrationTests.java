@@ -1,5 +1,14 @@
 package com.quanta.demo0.reliability;
 import com.quanta.demo0.platform.mq.entity.OutboxEvent;
+import com.quanta.demo0.interaction.service.BrowseHistoryService;
+import com.quanta.demo0.interaction.vo.BrowseHistorySnapshotVO;
+import com.quanta.demo0.feed.service.impl.BrowseBehaviorSyncTask;
+import com.quanta.demo0.platform.redis.constant.RedisConstants;
+import com.quanta.demo0.platform.redis.utils.RedisTaskLockAdapter;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.mockito.Mockito;
+import org.mockito.ArgumentMatchers;
 
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -130,6 +139,9 @@ class ReliabilityMySqlIntegrationTests {
     private OutboxEventAppender outboxEventAppender;
 
     @Autowired
+    private FeedEventProducer feedEventProducer;
+
+    @Autowired
     private InboxEventService inboxEventService;
 
     @Autowired
@@ -173,6 +185,40 @@ class ReliabilityMySqlIntegrationTests {
                     comment_id, content_id, user_id, content, like_count, audit_status, is_deleted
                 ) VALUES (1000, 10, 2, '评论', 0, 1, 0)
                 """);
+    }
+
+    @Test
+    void browseReplayPreservesExistingOutboxAndAdvancesWatermark() {
+        String existingId = "user.behavior.browse:71";
+        feedEventProducer.createUserBehaviorEvent(2L, 10L, "VIEW", existingId);
+        jdbcTemplate.update("UPDATE tb_outbox_event SET status = 'SENT', retry_count = 2 WHERE event_id = ?", existingId);
+        var original = jdbcTemplate.queryForMap("SELECT * FROM tb_outbox_event WHERE event_id = ?", existingId);
+
+        var history = Mockito.mock(BrowseHistoryService.class);
+        var redis = Mockito.mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> values =
+                Mockito.mock(ValueOperations.class);
+        var lock = Mockito.mock(RedisTaskLockAdapter.class);
+        Mockito.when(redis.opsForValue()).thenReturn(values);
+        Mockito.when(values.get(RedisConstants.USER_PROFILE_SYNC_WATERMARK_KEY))
+                .thenReturn(null); // 模拟批次水位丢失，连续两轮重扫同一区间
+        Mockito.when(lock.tryLock(ArgumentMatchers.anyString(),
+                ArgumentMatchers.anyLong(), ArgumentMatchers.anyString())).thenReturn(true);
+        Mockito.when(history.getIncrementalFirstViewSnapshots(0L, 500)).thenReturn(List.of(
+                BrowseHistorySnapshotVO.builder().id(71L).userId(2L).contentId(10L).build(),
+                BrowseHistorySnapshotVO.builder().id(72L).userId(3L).contentId(10L).build()));
+        var task = new BrowseBehaviorSyncTask(history, feedEventProducer, lock, redis);
+
+        task.syncBrowseHistory();
+        task.syncBrowseHistory();
+
+        assertEquals(original, jdbcTemplate.queryForMap("SELECT * FROM tb_outbox_event WHERE event_id = ?", existingId));
+        assertEquals(2, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tb_outbox_event", Integer.class));
+        assertEquals("PENDING", jdbcTemplate.queryForObject(
+                "SELECT status FROM tb_outbox_event WHERE event_id = 'user.behavior.browse:72'", String.class));
+        Mockito.verify(values, Mockito.times(2)).set(
+                RedisConstants.USER_PROFILE_SYNC_WATERMARK_KEY, "72");
     }
 
     @Test

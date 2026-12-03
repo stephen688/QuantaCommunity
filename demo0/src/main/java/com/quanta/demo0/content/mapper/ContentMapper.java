@@ -1,5 +1,7 @@
 package com.quanta.demo0.content.mapper;
 
+import com.quanta.demo0.content.dto.ContentBrowseQueryDTO;
+
 import com.github.pagehelper.Page;
 import com.quanta.demo0.content.dto.ContentAdminQueryDTO;
 import org.apache.ibatis.annotations.*;
@@ -105,6 +107,14 @@ public interface ContentMapper {
      */
     @Select("select * from tb_content where content_id = #{contentId} and is_deleted = 0")
     Content selectById(Long contentId);
+
+    /**
+     * 管理端按 ID 读取帖子事实，保留待审、驳回和软删除行。
+     *
+     * <p>这是管理端举报详情专用口径，不改变 {@link #selectById(Long)} 的用户侧/事实校验语义。</p>
+     */
+    @Select("select * from tb_content where content_id = #{contentId}")
+    Content selectAdminDetailById(Long contentId);
 
     /**
      * 根据内容 ID 查询内容详情（加锁）
@@ -230,6 +240,9 @@ public interface ContentMapper {
      * @return 帖子列表（分页）
      */
     Page<Content> pageUserPublicContents(@Param("userId") Long userId);
+
+    /** 对公开列表完成筛选后，再由 PageHelper 分页。 */
+    Page<Content> pageBrowse(@Param("query") ContentBrowseQueryDTO query, @Param("botUserId") Long botUserId);
 
     /**
      * 统计用户已审核通过且未删除的帖子数量

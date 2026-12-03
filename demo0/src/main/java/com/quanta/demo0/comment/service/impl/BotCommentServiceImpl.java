@@ -5,10 +5,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quanta.demo0.answer.service.AnswerQueryService;
 import com.quanta.demo0.answer.vo.AnswerSnapshotVO;
+import com.quanta.demo0.answer.vo.AnswerVO;
+import com.quanta.demo0.comment.service.bot.BotMentionDetector;
 import com.quanta.demo0.comment.vo.BotCommentChainVO;
 import com.quanta.demo0.comment.vo.BotCommentHistoryVO;
 import com.quanta.demo0.comment.vo.BotCommentNodeVO;
 import com.quanta.demo0.comment.vo.BotCommentTreeVO;
+import com.quanta.demo0.comment.vo.BotPostContextVO;
 import com.quanta.demo0.content.vo.BotPostVO;
 import com.quanta.demo0.comment.entity.CommentImage;
 import com.quanta.demo0.comment.entity.ContentComment;
@@ -17,6 +20,7 @@ import com.quanta.demo0.comment.mapper.CommentMapper;
 import com.quanta.demo0.content.service.ContentQueryService;
 import com.quanta.demo0.content.vo.ContentDetailSnapshot;
 import com.quanta.demo0.comment.service.BotCommentService;
+import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
@@ -69,6 +73,7 @@ public class BotCommentServiceImpl implements BotCommentService {
     private final AnswerQueryService answerQueryService;
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
+    private final QuantabotProperties quantabotProperties;
 
     @Override
     public BotCommentChainVO getChain(Long commentId) {
@@ -95,10 +100,58 @@ public class BotCommentServiceImpl implements BotCommentService {
                         .title(post.title())
                         .content(post.content())
                         .images(post.images() == null ? List.of() : post.images())
+                        .contentType(post.contentType())
+                        .createTime(post.createTime() == null ? "" : DATE_TIME_FORMATTER.format(post.createTime()))
                         .build())
                 .answer(answer)
                 .chain(nodes)
                 .build();
+    }
+
+    /** 汇总可见回复和真人点名，并独立检查包含软删的主动回复历史。 */
+    @Override
+    public BotPostContextVO getPostContext(Long postId) {
+        ContentDetailSnapshot post = contentQueryService.getVisibleContentDetailSnapshot(postId);
+        if (post == null || !Integer.valueOf(1).equals(post.auditStatus())) {
+            throw new CommentFailedException("帖子不存在或不可见");
+        }
+
+        Long botUserId = quantabotProperties.getBotUserId();
+        List<ContentComment> comments = commentMapper.selectBotVisibleCommentsForPost(postId, post.contentType());
+        long botReplies = 0;
+        long humanReplies = 0;
+        boolean hasMention = false;
+        for (ContentComment comment : comments) {
+            if (Objects.equals(comment.getUserId(), botUserId)) {
+                botReplies++;
+            } else {
+                humanReplies++;
+                hasMention |= BotMentionDetector.isBotMentioned(comment.getContent(),
+                        quantabotProperties.getBotNickname(), comment.getReplyUserId(), botUserId);
+            }
+        }
+        if (Integer.valueOf(2).equals(post.contentType())) {
+            for (AnswerVO answer : answerQueryService.getAnswersByQuestionId(postId)) {
+                if (Objects.equals(answer.getUserId(), botUserId)) {
+                    botReplies++;
+                } else {
+                    humanReplies++;
+                }
+            }
+        }
+
+        boolean botEverReplied = commentMapper.countBotRootCommentsByContentId(postId, botUserId) > 0
+                || answerQueryService.countBotAnswersByQuestionId(postId, botUserId) > 0;
+        BotPostVO postView = BotPostVO.builder()
+                .postId(post.contentId())
+                .userId(post.publishUserId())
+                .title(post.title())
+                .content(post.content())
+                .images(post.images())
+                .contentType(post.contentType())
+                .createTime(post.createTime() == null ? "" : DATE_TIME_FORMATTER.format(post.createTime()))
+                .build();
+        return new BotPostContextVO(postView, humanReplies, botReplies, hasMention, botEverReplied);
     }
 
     private BotCommentChainVO.Answer loadAnswer(ContentComment trigger) {

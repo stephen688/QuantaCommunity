@@ -35,7 +35,8 @@ public class CommonController {
     @RateLimit(
             scene = "file-upload",
             limit = 10,
-            windowSeconds = 60
+            windowSeconds = 60,
+            multiDimension = true
     )
     @PostMapping("/upload")
     public Result<String> upload(MultipartFile file) {

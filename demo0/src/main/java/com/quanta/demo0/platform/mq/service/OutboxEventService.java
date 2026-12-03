@@ -22,6 +22,15 @@ public interface OutboxEventService {
      */
     String appendIfAbsent(OutboxEvent event);
 
+    /** 通过事件 ID 查询持久化记录，未登记时返回 null。 */
+    OutboxEvent findByEventId(String eventId);
+
+    /** 查询同一账号最后一次同步操作。 */
+    OutboxEvent findLatestUserAccessSync(Long userId);
+
+    /** 查询同一账号最近一次封禁的顺序号。 */
+    Long findLatestUserBanId(Long userId);
+
     /**
      * 抢占一批等待发送的事件。
      */

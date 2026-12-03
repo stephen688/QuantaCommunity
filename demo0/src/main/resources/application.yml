@@ -143,6 +143,8 @@ quanta:
         l1-ttl-seconds: 30
         redis-ttl-seconds: 300
         redis-ttl-jitter-seconds: 60
+        refresh-ahead-seconds: ${CONTENT_DETAIL_REFRESH_AHEAD_SECONDS:30}
+        rebuild-wait-millis: ${CONTENT_DETAIL_REBUILD_WAIT_MILLIS:200}
         negative-ttl-seconds: 60
         tombstone-ttl-seconds: 360
   security:
@@ -151,6 +153,24 @@ quanta:
     # 是否开放API接口文档，生产环境默认关闭（不设置或设为false）。
     # 本地开发需要调试接口文档时执行：API_DOCS_ENABLED=true
     api-docs-enabled: ${API_DOCS_ENABLED:false}
+    rate-limit:
+      # 额度仅为联调候选；确认正常流量和可信代理后再显式启用。
+      enabled: ${RATE_LIMIT_MULTI_ENABLED:false}
+      # 单层代理必须覆盖 X-Real-IP；空列表表示不信任任何转发头。
+      trusted-proxies: ${RATE_LIMIT_TRUSTED_PROXIES:}
+      scenes:
+        content-publish:
+          ip-limit: ${RATE_LIMIT_CONTENT_IP_LIMIT:50}
+          scene-limit: ${RATE_LIMIT_CONTENT_SCENE_LIMIT:100}
+        answer-publish:
+          ip-limit: ${RATE_LIMIT_ANSWER_IP_LIMIT:100}
+          scene-limit: ${RATE_LIMIT_ANSWER_SCENE_LIMIT:200}
+        comment-send:
+          ip-limit: ${RATE_LIMIT_COMMENT_IP_LIMIT:100}
+          scene-limit: ${RATE_LIMIT_COMMENT_SCENE_LIMIT:300}
+        file-upload:
+          ip-limit: ${RATE_LIMIT_UPLOAD_IP_LIMIT:50}
+          scene-limit: ${RATE_LIMIT_UPLOAD_SCENE_LIMIT:100}
     cors:
       # 本地默认允许localhost和127.0.0.1的任意端口。
       # 生产环境通过CORS_ALLOWED_ORIGIN_PATTERNS配置真实前端域名。
@@ -279,6 +299,8 @@ quanta:
 
   #微信 b4175a93096a7282fc72d329cce95c08   wx28b6b45cc07f4e99 。我的wx6af8baf31b0d42f4
   wechat:
+    web-login-enabled: ${QUANTA_WECHAT_WEB_LOGIN_ENABLED:false}
+    web-login-env-version: ${QUANTA_WECHAT_WEB_LOGIN_ENV_VERSION:release}
     appid: wx6af8baf31b0d42f4
     secret: ${WECHAT_SECRET}
 

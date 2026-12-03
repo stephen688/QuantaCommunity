@@ -108,11 +108,24 @@ public class AnswerSearchServiceImpl implements AnswerSearchService {
     @Override
     @SuppressWarnings("rawtypes")
     public List<AnswerDocument> searchAnswers(String keyword, int topK) {
+        return searchAnswers(keyword, topK, false);
+    }
+
+    /** 使用同一文档转换逻辑，并让专用链路区分检索失败和无命中。 */
+    @Override
+    public List<AnswerDocument> recallAcceptedAnswers(String query, int topK) {
+        return searchAnswers(query, topK, true);
+    }
+
+    /** 按索引查询并转换命中，保留旧入口的失败降级契约。 */
+    private List<AnswerDocument> searchAnswers(String keyword, int topK, boolean acceptedOnly) {
         if (StringUtils.isBlank(keyword)) {
             return new ArrayList<>();
         }
         try {
-            var response = answerDocumentMapper.search(keyword, topK);
+            var response = acceptedOnly
+                    ? answerDocumentMapper.recallAcceptedAnswers(keyword, topK)
+                    : answerDocumentMapper.search(keyword, topK);
             // ES client 以 Map.class 读回 source（见 AnswerDocumentMapper.search），
             // 所以这里手工从 Map 逐字段收敛类型后拼 AnswerDocument，
             // 并把命中分回填到 esSearchScore 供 RAG 融合排序使用。
@@ -128,6 +141,9 @@ public class AnswerSearchServiceImpl implements AnswerSearchService {
             }
             return result;
         } catch (Exception e) {
+            if (acceptedOnly) {
+                throw new IllegalStateException("已采纳回答的 ES 召回失败", e);
+            }
             log.error("searchAnswers 失败，keyword={}", keyword, e);
             return new ArrayList<>();
         }

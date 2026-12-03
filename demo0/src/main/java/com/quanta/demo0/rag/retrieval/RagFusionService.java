@@ -2,6 +2,9 @@ package com.quanta.demo0.rag.retrieval;
 
 import com.quanta.demo0.rag.properties.RagProperties;
 import com.quanta.demo0.rag.model.RagCandidate;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.Comparator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -73,6 +76,39 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class RagFusionService {
+
+    private static final int ACCEPTED_ANSWER_RRF_K = 60;
+
+    /** 对回源验证后的两路回答按 ID 融合，同分时按回答 ID 升序。 */
+    public List<RagCandidate> fuseAcceptedAnswers(
+            List<RagCandidate> esCandidates, List<RagCandidate> vectorCandidates, int limit) {
+        Map<Long, Double> esRanks = reciprocalRanks(esCandidates);
+        Map<Long, Double> vectorRanks = reciprocalRanks(vectorCandidates);
+        Set<Long> answerIds = new HashSet<>(esRanks.keySet());
+        answerIds.addAll(vectorRanks.keySet());
+        return answerIds.stream()
+                .map(answerId -> RagCandidate.builder()
+                        .answerId(answerId)
+                        .docKind("ANSWER")
+                        .source(esRanks.containsKey(answerId)
+                                ? (vectorRanks.containsKey(answerId) ? "BOTH" : "ES") : "VECTOR")
+                        .fusionScore(esRanks.getOrDefault(answerId, 0.0) + vectorRanks.getOrDefault(answerId, 0.0))
+                        .build())
+                .sorted(Comparator.comparing(RagCandidate::getFusionScore).reversed()
+                        .thenComparing(RagCandidate::getAnswerId))
+                .limit(limit)
+                .toList();
+    }
+
+    /** 每条回答在同一召回源只采用第一次出现的名次。 */
+    private Map<Long, Double> reciprocalRanks(List<RagCandidate> candidates) {
+        Map<Long, Double> ranks = new HashMap<>();
+        for (int index = 0; index < candidates.size(); index++) {
+            Long answerId = candidates.get(index).getAnswerId();
+            ranks.putIfAbsent(answerId, 1.0 / (ACCEPTED_ANSWER_RRF_K + index + 1));
+        }
+        return ranks;
+    }
 
  @Autowired
     private RagProperties ragProperties;

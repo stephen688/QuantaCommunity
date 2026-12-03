@@ -45,6 +45,12 @@ public class AnswerQueryServiceImpl implements AnswerQueryService {
                 .createTime(answer.getCreateTime()).build();
     }
 
+    /** 返回不受审核或软删影响的历史记录数。 */
+    @Override
+    public long countBotAnswersByQuestionId(Long questionId, Long botUserId) {
+        return questionMapper.countBotAnswersByQuestionId(questionId, botUserId);
+    }
+
     @Override
     public List<AnswerVO> getAnswersByQuestionId(Long questionId) {
         ContentSnapshotVO question = contentQueryService.getContentSnapshot(questionId);

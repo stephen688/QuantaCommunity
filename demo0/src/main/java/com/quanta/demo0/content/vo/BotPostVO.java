@@ -38,4 +38,10 @@ public class BotPostVO implements Serializable {
 
     /** 主帖图片 URL 列表，无图时返回空列表，与 Bot 评论节点口径一致。 */
     private List<String> images;
+
+    /** 帖子分区类型：1=生活区，2=专业问答区（可选，旧调用方可忽略）。 */
+    private Integer contentType;
+
+    /** 帖子创建时间（ISO 字符串，可选，旧调用方可忽略）。 */
+    private String createTime;
 }
