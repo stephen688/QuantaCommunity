@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80">
+  <defs>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f2ebe2"/>
+    </linearGradient>
+    <linearGradient id="ear" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f28c4b"/>
+      <stop offset="100%" stop-color="#d95c16"/>
+    </linearGradient>
+    <linearGradient id="bell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f48b44"/>
+      <stop offset="100%" stop-color="#cc4e0a"/>
+    </linearGradient>
+  </defs>
+  <!-- 透明底：底板颜色与圆角交由 CSS .bot-av 随浅/深色主题统一控制 -->
+  <!-- 小猫肩膀 -->
+  <path d="M16 76 C18 61, 28 55, 40 55 C52 55, 62 61, 64 76 Z" fill="url(#fur)" stroke="#cfc4b8" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- 项圈 -->
+  <path d="M24 57 Q40 63.5 56 57" fill="none" stroke="#475061" stroke-width="4.4" stroke-linecap="round"/>
+  <!-- 铜橙小铃铛 -->
+  <circle cx="40" cy="63.5" r="5.8" fill="url(#bell)" stroke="#b34206" stroke-width="0.9"/>
+  <circle cx="38.2" cy="61.7" r="1.4" fill="#ffe0c4" opacity="0.9"/>
+  <circle cx="40" cy="65.3" r="1.3" fill="#5e2100"/>
+  <path d="M40 66.2 L40 68.8" stroke="#5e2100" stroke-width="1.3" stroke-linecap="round"/>
+  <!-- 左右尖耳朵 -->
+  <path d="M17.5 38 L14.5 14 C14.3 11.2 17.4 9.6 19.8 11.2 L34 21.5 Z" fill="url(#fur)" stroke="#cfc4b8" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M62.5 38 L65.5 14 C65.7 11.2 62.6 9.6 60.2 11.2 L46 21.5 Z" fill="url(#fur)" stroke="#cfc4b8" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- 铜橙耳廓内侧 -->
+  <path d="M20.5 31.5 L19 17.5 L29.5 23.8 Z" fill="url(#ear)"/>
+  <path d="M59.5 31.5 L61 17.5 L50.5 23.8 Z" fill="url(#ear)"/>
+  <!-- 圆润小猫头 -->
+  <path d="M15.5 39.5 C15.5 24.8, 26.2 17.5, 40 17.5 C53.8 17.5, 64.5 24.8, 64.5 39.5 C64.5 52.2, 54.2 59.5, 40 59.5 C25.8 59.5, 15.5 52.2, 15.5 39.5 Z" fill="url(#fur)" stroke="#cfc4b8" stroke-width="1.5"/>
+  <!-- 柔和暖腮红 -->
+  <ellipse cx="24.5" cy="45.8" rx="4.4" ry="2.5" fill="#f28c58" opacity="0.30"/>
+  <ellipse cx="55.5" cy="45.8" rx="4.4" ry="2.5" fill="#f28c58" opacity="0.30"/>
+  <!-- 精致灵动大眼睛 + 高光点 -->
+  <circle cx="29.8" cy="38.5" r="4.4" fill="#1f2329"/>
+  <circle cx="50.2" cy="38.5" r="4.4" fill="#1f2329"/>
+  <circle cx="28.4" cy="37" r="1.55" fill="#ffffff"/>
+  <circle cx="48.8" cy="37" r="1.55" fill="#ffffff"/>
+  <circle cx="31.3" cy="40.2" r="0.75" fill="#ffffff" opacity="0.75"/>
+  <circle cx="51.7" cy="40.2" r="0.75" fill="#ffffff" opacity="0.75"/>
+  <!-- 眉毛小圆点 -->
+  <circle cx="32" cy="30.5" r="1.15" fill="#b3a698"/>
+  <circle cx="48" cy="30.5" r="1.15" fill="#b3a698"/>
+  <!-- 小鼻子与微笑嘴 -->
+  <path d="M38 43.4 Q40 42.4 42 43.4 Q40 45.6 38 43.4 Z" fill="#e26f39"/>
+  <path d="M35 46.8 Q37.5 49.2 40 46.6 Q42.5 49.2 45 46.8" fill="none" stroke="#3c3430" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 极细小胡须 -->
+  <path d="M10.5 41 L17.5 42.2 M11 46 L17.8 45.6 M69.5 41 L62.5 42.2 M69 46 L62.2 45.6" stroke="#b9afa4" stroke-width="1.35" stroke-linecap="round"/>
+</svg>
