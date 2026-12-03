@@ -9,6 +9,7 @@ const DATE_TIME_KEYS = new Set([
   'sentTime',
   'processedTime',
   'generatedAt',
+  'createdAt',
 ])
 
 /**

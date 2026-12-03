@@ -1,4 +1,5 @@
 <script setup>
+import { createLatestRequest } from '../../utils/latest-request.js'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Collection, Delete, Document, Edit, Refresh, Upload } from '@element-plus/icons-vue'
@@ -11,6 +12,7 @@ import {
   validatePolicyDocument,
 } from '../../utils/policyDocImport'
 
+const listRequests = createLatestRequest()
 const tableLoading = ref(false)
 const list = ref([])
 const total = ref(0)
@@ -26,6 +28,7 @@ const query = reactive({
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
+const detailRequests = createLatestRequest()
 const detailError = ref('')
 const detail = ref(null)
 
@@ -71,17 +74,21 @@ function errorMessage(error) {
 }
 
 async function fetchList() {
+  const isCurrent = listRequests.begin()
   tableLoading.value = true
   loadError.value = null
   try {
     const data = await policyDocApi.page(buildPageParams())
+    if (!isCurrent()) return
     list.value = Array.isArray(data?.records) ? data.records : []
     total.value = Number(data?.total ?? 0)
   } catch (error) {
+    if (!isCurrent()) return
     list.value = []
     total.value = 0
     loadError.value = { message: friendlyListError(error) }
   } finally {
+    if (!isCurrent()) return
     tableLoading.value = false
     initialComplete.value = true
   }
@@ -102,18 +109,22 @@ function openCreate() {
 }
 
 async function loadDetail(docId) {
+  const isCurrent = detailRequests.begin()
+  detail.value = null
   detailLoading.value = true
   detailError.value = ''
   try {
     const data = await policyDocApi.detail(docId)
+    if (!isCurrent()) return null
     detail.value = data
     return data
   } catch (error) {
+    if (!isCurrent()) return null
     detail.value = null
     detailError.value = errorMessage(error)
     return null
   } finally {
-    detailLoading.value = false
+    if (isCurrent()) detailLoading.value = false
   }
 }
 
@@ -500,7 +511,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer v-model="detailVisible" title="政策源文档详情" size="560px" destroy-on-close class="portal-drawer">
+    <el-drawer append-to-body v-model="detailVisible" title="政策源文档详情" size="560px" destroy-on-close class="portal-drawer">
       <div v-loading="detailLoading" class="detail-stack">
         <div v-if="detailError" class="detail-error" role="alert">{{ detailError }}</div>
         <template v-if="detail">

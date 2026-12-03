@@ -1,4 +1,5 @@
 <script setup>
+import { createLatestRequest } from '../../utils/latest-request.js'
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Document, Clock, CircleCheck, CircleClose } from '@element-plus/icons-vue'
@@ -15,6 +16,7 @@ import {
   pickModeration,
 } from '../../utils/moderation'
 
+const listRequests = createLatestRequest()
 const { hasAuthority } = usePermission()
 
 const tableLoading = ref(false)
@@ -37,6 +39,7 @@ const rejectLoading = ref(false)
 const rejectTarget = ref(null)
 const rejectReason = ref('')
 const detailVisible = ref(false)
+const detailRequests = createLatestRequest(() => detailVisible.value)
 const detailRow = ref(null)
 
 function buildPageParams() {
@@ -50,7 +53,7 @@ function buildPageParams() {
   return p
 }
 
-async function loadModerationForRows(rows) {
+async function loadModerationForRows(rows, isCurrent) {
   if (!Array.isArray(rows) || rows.length === 0) {
     moderationMap.value = {}
     return
@@ -59,26 +62,32 @@ async function loadModerationForRows(rows) {
     const queries = buildModerationQueries(
       rows.map((row) => ({ targetType: 'CONTENT', targetId: row.contentId })),
     )
-    moderationMap.value = queries.length ? ((await moderationApi.batchLatest(queries)) ?? {}) : {}
+    const result = queries.length ? ((await moderationApi.batchLatest(queries)) ?? {}) : {}
+    if (isCurrent()) moderationMap.value = result
   } catch {
+    if (!isCurrent()) return
     moderationMap.value = {}
   }
 }
 
 async function fetchList() {
+  const isCurrent = listRequests.begin()
   loadError.value = null
   tableLoading.value = true
   try {
     const data = await contentApi.page(buildPageParams())
+    if (!isCurrent()) return
     total.value = Number(data?.total ?? 0)
     list.value = Array.isArray(data?.records) ? data.records : []
-    await loadModerationForRows(list.value)
+    await loadModerationForRows(list.value, isCurrent)
   } catch (err) {
+    if (!isCurrent()) return
     list.value = []
     total.value = 0
     moderationMap.value = {}
     loadError.value = { message: friendlyListError(err) }
   } finally {
+    if (!isCurrent()) return
     tableLoading.value = false
     initialComplete.value = true
   }
@@ -192,16 +201,19 @@ function aiRecord(row) {
 }
 
 async function openDetail(row) {
+  const isCurrent = detailRequests.begin()
   detailRow.value = row
   detailModeration.value = aiRecord(row)
   detailVisible.value = true
   if (!detailModeration.value && row?.contentId) {
     try {
-      detailModeration.value = await moderationApi.latest({
+      const result = await moderationApi.latest({
         targetType: 'CONTENT',
         targetId: row.contentId,
       })
+      if (isCurrent()) detailModeration.value = result
     } catch {
+    if (!isCurrent()) return
       detailModeration.value = null
     }
   }
@@ -362,7 +374,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer v-model="detailVisible" title="帖子详情" size="520px" destroy-on-close class="portal-drawer">
+    <el-drawer append-to-body v-model="detailVisible" title="帖子详情" size="520px" destroy-on-close class="portal-drawer">
       <div v-if="detailRow" class="portal-detail-stack">
         <div class="portal-detail-summary">
           <div class="portal-detail-summary-icon" aria-hidden="true">

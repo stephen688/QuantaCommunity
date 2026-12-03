@@ -16,6 +16,7 @@ import { contentApi } from '../../api/content'
 import { answerApi } from '../../api/answer'
 import { commentApi } from '../../api/comment'
 import { identityExamApi } from '../../api/identityExam'
+import { ADMIN_PAGE_ACCESS, canAccessAdminPage } from '../../utils/admin-access'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -47,18 +48,18 @@ const stats = reactive({
 })
 
 const shortcuts = [
-  { path: '/user', label: '用户管理', icon: User, authority: 'USER_BAN' },
-  { path: '/content', label: '帖子管理', icon: Document, authority: 'CONTENT_READ_ADMIN' },
-  { path: '/answer', label: '回答管理', icon: ChatLineRound, authority: 'CONTENT_READ_ADMIN' },
-  { path: '/comment', label: '评论管理', icon: ChatDotRound, authority: 'CONTENT_READ_ADMIN' },
-  { path: '/report', label: '举报管理', icon: Warning, authority: 'CONTENT_READ_ADMIN' },
-  { path: '/identity', label: '身份认证', icon: Stamp, authority: 'IDENTITY_AUDIT' },
+  { path: '/user', label: '用户管理', icon: User, ...ADMIN_PAGE_ACCESS['user'] },
+  { path: '/content', label: '帖子管理', icon: Document, ...ADMIN_PAGE_ACCESS['content'] },
+  { path: '/answer', label: '回答管理', icon: ChatLineRound, ...ADMIN_PAGE_ACCESS['answer'] },
+  { path: '/comment', label: '评论管理', icon: ChatDotRound, ...ADMIN_PAGE_ACCESS['comment'] },
+  { path: '/report', label: '举报管理', icon: Warning, ...ADMIN_PAGE_ACCESS['report'] },
+  { path: '/identity', label: '身份认证', icon: Stamp, ...ADMIN_PAGE_ACCESS['identity'] },
 ]
 
 const canReadContent = computed(() => userStore.hasAuthority('CONTENT_READ_ADMIN'))
 const canAuditIdentity = computed(() => userStore.hasAuthority('IDENTITY_AUDIT'))
 const visibleShortcuts = computed(() => shortcuts.filter((item) => (
-  !item.authority || userStore.hasAuthority(item.authority)
+  canAccessAdminPage(userStore, item)
 )))
 
 function go(path) {
@@ -321,7 +322,7 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <section class="dash-shortcuts" aria-label="快捷入口">
+    <section v-if="visibleShortcuts.length" class="dash-shortcuts" aria-label="快捷入口">
       <h3 class="dash-shortcuts-title">快捷入口</h3>
       <div class="dash-shortcuts-grid">
         <button
@@ -340,7 +341,7 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <section class="dash-activity" aria-label="最近动态">
+    <section v-if="canReadContent || canAuditIdentity" class="dash-activity" aria-label="最近动态">
       <h3 class="dash-activity-title">最近动态</h3>
       <div class="dash-activity-list">
         <div v-for="event in recentEvents" :key="event.id" class="dash-activity-item">

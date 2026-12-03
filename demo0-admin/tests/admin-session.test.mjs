@@ -30,12 +30,63 @@ test('password login uses the supplied credentials and loads real security conte
   assert.equal(f.calls.filter(([name]) => name === 'session').at(-1)[1].isAdmin, true)
 })
 
-test('security context failure clears the newly created local session', async () => {
+test('a 401 security context failure clears the newly created local session', async () => {
   assert.equal(typeof session.loginAdminSession, 'function')
   const f = fixture()
-  f.api.getSecurityContext = async () => { throw new Error('context unavailable') }
+  f.api.getSecurityContext = async () => { throw Object.assign(new Error('context unavailable'), { response: { status: 401 } }) }
   await assert.rejects(session.loginAdminSession({ ...f, username: 'admin', password: 'synthetic-input' }), /context unavailable/)
   assert.deepEqual(f.calls.at(-1), ['clear'])
+})
+
+test('login does not depend on a second profile request', async () => {
+  const f = fixture()
+  let profileCalls = 0
+  f.api.getUserInfo = async () => { profileCalls += 1; throw new Error('profile timeout') }
+  await session.loginAdminSession({ ...f, username: 'admin', password: 'synthetic-input' })
+  assert.equal(profileCalls, 0)
+  assert.equal(f.calls.some(([name]) => name === 'clear'), false)
+  assert.equal(f.calls.filter(([name]) => name === 'session').at(-1)[1].isAdmin, true)
+})
+
+test('login retains its new token on a temporary context failure without granting permissions', async () => {
+  const f = fixture()
+  f.store.token = ''
+  f.store.setSession = (value) => { if ('token' in value) f.store.token = value.token; f.calls.push(['session', value]) }
+  f.api.getSecurityContext = async () => { throw Object.assign(new Error('gateway unavailable'), { response: { status: 502 } }) }
+  await assert.rejects(session.loginAdminSession({ ...f, username: 'admin', password: 'synthetic-input' }), /unavailable/)
+  assert.equal(f.store.token, 'test-only-session')
+  assert.equal(f.calls.some(([name]) => name === 'security' || name === 'clear'), false)
+  assert.equal(f.calls.find(([name]) => name === 'session')[1].isAdmin, false)
+})
+
+test('a superseded login cannot write permissions or clear the newer session', async () => {
+  const f = fixture()
+  f.store.token = ''
+  f.store.setSession = (payload) => { f.store.token = payload.token; f.calls.push(['session', payload]) }
+  let completeContext
+  f.api.getSecurityContext = () => new Promise((resolve) => { completeContext = resolve })
+  const pending = session.loginAdminSession({ ...f, username: 'admin', password: 'synthetic-input' })
+  await new Promise((resolve) => setImmediate(resolve))
+  f.store.token = 'newer-session'
+  completeContext({ roles: ['SUPER_ADMIN'] })
+  await assert.rejects(pending, /会话/)
+  assert.equal(f.store.token, 'newer-session')
+  assert.equal(f.calls.some(([name]) => name === 'clear' || name === 'security'), false)
+})
+
+test('an old unauthorized response cannot invalidate a newer session', () => {
+  assert.equal(typeof session.isCurrentSessionRequest, 'function')
+  assert.equal(session.isCurrentSessionRequest('old-token', 'new-token'), false)
+  assert.equal(session.isCurrentSessionRequest('new-token', 'new-token'), true)
+  assert.equal(session.isCurrentSessionRequest('', 'new-token'), false)
+})
+
+test('login redirects never loop back to login or an external URL', () => {
+  assert.equal(typeof session.resolveAdminRedirect, 'function')
+  for (const redirect of ['/login', '/login?redirect=/events', '//example.test', '/\\example.test']) {
+    assert.equal(session.resolveAdminRedirect(redirect), '/dashboard')
+  }
+  assert.equal(session.resolveAdminRedirect('/events?status=DEAD'), '/events?status=DEAD')
 })
 
 test('a non-management identity cannot remain logged into the admin portal', async () => {

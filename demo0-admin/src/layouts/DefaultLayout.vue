@@ -16,7 +16,7 @@ import {
 } from '@element-plus/icons-vue'
 import { useUserStore } from '../stores/user'
 import { eventApi } from '../api/event'
-import { canAccessAdminPage } from '../utils/admin-access'
+import { ADMIN_PAGE_ACCESS, canAccessAdminPage } from '../utils/admin-access'
 import { authApi } from '../api/auth'
 import { logoutAdminSession } from '../utils/admin-session'
 
@@ -53,15 +53,15 @@ const headerIcon = computed(() => routeHeaderIcons[route.name] || DataBoard)
 
 const menuItems = [
   { index: '/dashboard', icon: DataBoard, label: '控制台' },
-  { index: '/user', icon: User, label: '用户管理', authority: 'USER_BAN' },
-  { index: '/content', icon: Document, label: '帖子管理', authority: 'CONTENT_READ_ADMIN' },
-  { index: '/report', icon: Warning, label: '举报管理', authority: 'CONTENT_READ_ADMIN' },
-  { index: '/knowledge', icon: Collection, label: '政策知识库', roles: ['OPERATIONS_ADMIN'] },
-  { index: '/answer', icon: ChatLineRound, label: '回答管理', authority: 'CONTENT_READ_ADMIN' },
-  { index: '/comment', icon: ChatDotRound, label: '评论管理', authority: 'CONTENT_READ_ADMIN' },
-  { index: '/identity', icon: Stamp, label: '身份认证', authority: 'IDENTITY_AUDIT' },
-  { index: '/events', icon: Connection, label: '事件中心', authority: 'EVENT_READ', showBadge: true },
-  { index: '/audit-logs', icon: Collection, label: '审计日志', authority: 'AUDIT_LOG_READ' },
+  { index: '/user', icon: User, label: '用户管理', ...ADMIN_PAGE_ACCESS['user'] },
+  { index: '/content', icon: Document, label: '帖子管理', ...ADMIN_PAGE_ACCESS['content'] },
+  { index: '/report', icon: Warning, label: '举报管理', ...ADMIN_PAGE_ACCESS['report'] },
+  { index: '/knowledge', icon: Collection, label: '政策知识库', ...ADMIN_PAGE_ACCESS['knowledge'] },
+  { index: '/answer', icon: ChatLineRound, label: '回答管理', ...ADMIN_PAGE_ACCESS['answer'] },
+  { index: '/comment', icon: ChatDotRound, label: '评论管理', ...ADMIN_PAGE_ACCESS['comment'] },
+  { index: '/identity', icon: Stamp, label: '身份认证', ...ADMIN_PAGE_ACCESS['identity'] },
+  { index: '/events', icon: Connection, label: '事件中心', ...ADMIN_PAGE_ACCESS['events'], showBadge: true },
+  { index: '/audit-logs', icon: Collection, label: '审计日志', ...ADMIN_PAGE_ACCESS['audit-logs'] },
 ]
 
 function canShowMenu(item) {
@@ -242,13 +242,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .layout-root.layout-portal {
-  min-height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   background: var(--admin-bg);
 }
 
 .aside.aside--light {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--sidebar-border);
   color: var(--sidebar-text);
@@ -401,6 +403,7 @@ onBeforeUnmount(() => {
 .layout-main-wrap {
   background: var(--admin-bg);
   min-width: 0;
+  min-height: 0;
 }
 
 .header {
@@ -522,6 +525,8 @@ onBeforeUnmount(() => {
 }
 
 .main {
+  min-height: 0;
+  overflow: auto;
   padding: 20px 22px 28px;
   background: var(--admin-bg);
   box-sizing: border-box;

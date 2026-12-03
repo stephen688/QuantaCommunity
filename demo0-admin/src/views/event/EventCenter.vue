@@ -1,4 +1,5 @@
 <script setup>
+import { createLatestRequest } from '../../utils/latest-request.js'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Refresh, Tickets } from '@element-plus/icons-vue'
@@ -20,6 +21,9 @@ const eventTypes = [
 
 const activeTab = ref('outbox')
 const overviewLoading = ref(false)
+const overviewState = ref('idle')
+const overviewError = ref('')
+const overviewRequests = createLatestRequest()
 const overview = ref({
   outboxCounts: {},
   inboxCounts: {},
@@ -29,20 +33,84 @@ const overview = ref({
 })
 
 const outboxLoading = ref(false)
+const outboxError = ref('')
+const outboxRequests = createLatestRequest()
 const outboxRows = ref([])
 const outboxTotal = ref(0)
 const outboxQuery = reactive(createBaseQuery())
 
 const inboxLoading = ref(false)
+const inboxError = ref('')
+const inboxRequests = createLatestRequest()
 const inboxRows = ref([])
 const inboxTotal = ref(0)
 const inboxQuery = reactive({ ...createBaseQuery(), consumerName: '' })
 
 const detailVisible = ref(false)
+const detailRequests = createLatestRequest(() => detailVisible.value)
+const detailError = ref('')
 const detailLoading = ref(false)
 const detailKind = ref('outbox')
 const detail = ref(null)
 const replayLoading = ref(false)
+const eventTable = ref(null)
+const selectedRows = ref([])
+const batchResults = ref([])
+const batchKind = ref('outbox')
+
+/** 选择仅限当前页可重放记录；重新查询或切换页签时清空。 */
+function clearSelection() {
+  selectedRows.value = []
+  eventTable.value?.clearSelection()
+}
+
+function canSelectReplay(row) {
+  return row.status === 'DEAD' && hasAuthority('EVENT_REPLAY') && !replayLoading.value
+}
+
+/** 复用单条重放事务，逐条展示结果，避免部分失败掩盖已成功的操作。 */
+async function replaySelected() {
+  if (replayLoading.value || !hasAuthority('EVENT_REPLAY')) return
+  const kind = activeTab.value
+  const rows = selectedRows.value.filter(canSelectReplay).slice()
+  if (!rows.length) return
+  try {
+    await ElMessageBox.confirm(`确认重放当前页选中的 ${rows.length} 条 DEAD 记录？每条保留独立审计记录。`, '批量重放', {
+      confirmButtonText: '确认重放', cancelButtonText: '取消', type: 'warning',
+    })
+  } catch {
+    return
+  }
+  if (replayLoading.value) return
+  replayLoading.value = true
+  batchResults.value = []
+  batchKind.value = kind
+  try {
+    for (const row of rows) {
+      try {
+        if (kind === 'outbox') await eventApi.replayOutbox(row.eventId, { skipGlobalError: true })
+        else await eventApi.replayInbox(row.consumerName, row.eventId, { skipGlobalError: true })
+        batchResults.value.push({ ...row, success: true, message: '已恢复为待处理状态' })
+      } catch (error) {
+        batchResults.value.push({ ...row, success: false, message: error?.response?.data?.msg || error?.message || '重放失败' })
+        // 会话失效或权限撤销时停止发送剩余请求，并明确标记未执行项。
+        const status = error?.response?.status ?? error?.status
+        if (status === 401 || status === 403) {
+          for (const pending of rows.slice(batchResults.value.length)) {
+            batchResults.value.push({ ...pending, success: false, message: status === 401 ? '会话失效，未执行' : '权限不足，未执行' })
+          }
+          break
+        }
+      }
+    }
+    const succeeded = batchResults.value.filter((result) => result.success).length
+    ElMessage.info(`重放完成：成功 ${succeeded} 条，失败或未执行 ${rows.length - succeeded} 条`)
+    clearSelection()
+    await Promise.all([loadOverview(), kind === 'outbox' ? loadOutbox() : loadInbox()])
+  } finally {
+    replayLoading.value = false
+  }
+}
 
 function createBaseQuery() {
   return {
@@ -75,33 +143,62 @@ function compactParams(query) {
 }
 
 async function loadOverview(silent = false) {
-  if (!silent) overviewLoading.value = true
+  const isCurrent = overviewRequests.begin()
+  overviewLoading.value = true
+  overviewState.value = 'loading'
+  overviewError.value = ''
   try {
-    overview.value = (await eventApi.overview(silent ? { skipGlobalError: true } : {})) ?? overview.value
+    const data = await eventApi.overview(silent ? { skipGlobalError: true } : {})
+    if (!isCurrent()) return
+    if (!data) throw new Error('概览响应为空')
+    overview.value = data
+    overviewState.value = 'success'
+  } catch (error) {
+    if (!isCurrent()) return
+    overviewState.value = 'error'
+    overviewError.value = error?.response?.data?.msg || error?.message || '概览加载失败'
   } finally {
-    if (!silent) overviewLoading.value = false
+    if (isCurrent()) overviewLoading.value = false
   }
 }
 
 async function loadOutbox() {
+  const isCurrent = outboxRequests.begin()
+  clearSelection()
   outboxLoading.value = true
+  outboxError.value = ''
   try {
     const data = await eventApi.outboxPage(compactParams(outboxQuery))
+    if (!isCurrent()) return
     outboxRows.value = Array.isArray(data?.records) ? data.records : []
     outboxTotal.value = Number(data?.total ?? 0)
+  } catch (error) {
+    if (!isCurrent()) return
+    outboxRows.value = []
+    outboxTotal.value = 0
+    outboxError.value = error?.response?.data?.msg || error?.message || '列表加载失败'
   } finally {
-    outboxLoading.value = false
+    if (isCurrent()) outboxLoading.value = false
   }
 }
 
 async function loadInbox() {
+  const isCurrent = inboxRequests.begin()
+  clearSelection()
   inboxLoading.value = true
+  inboxError.value = ''
   try {
     const data = await eventApi.inboxPage(compactParams(inboxQuery))
+    if (!isCurrent()) return
     inboxRows.value = Array.isArray(data?.records) ? data.records : []
     inboxTotal.value = Number(data?.total ?? 0)
+  } catch (error) {
+    if (!isCurrent()) return
+    inboxRows.value = []
+    inboxTotal.value = 0
+    inboxError.value = error?.response?.data?.msg || error?.message || '列表加载失败'
   } finally {
-    inboxLoading.value = false
+    if (isCurrent()) inboxLoading.value = false
   }
 }
 
@@ -127,6 +224,7 @@ function resetCurrent() {
 }
 
 function switchTab(name) {
+  clearSelection()
   activeTab.value = name
   if (name === 'outbox' && outboxRows.value.length === 0) loadOutbox()
   if (name === 'inbox' && inboxRows.value.length === 0) loadInbox()
@@ -154,35 +252,46 @@ function changePageSize(kind, size) {
 }
 
 async function openDetail(kind, row) {
+  const isCurrent = detailRequests.begin()
   detailKind.value = kind
   detailVisible.value = true
   detailLoading.value = true
+  detailError.value = ''
   detail.value = null
   try {
-    detail.value = kind === 'outbox'
+    const data = kind === 'outbox'
       ? await eventApi.outboxDetail(row.eventId)
       : await eventApi.inboxDetail(row.consumerName, row.eventId)
+    if (isCurrent()) detail.value = data
+  } catch (error) {
+    if (isCurrent()) detailError.value = error?.message || '详情加载失败'
   } finally {
-    detailLoading.value = false
+    if (isCurrent()) detailLoading.value = false
   }
 }
 
 async function replay(kind, row) {
+  if (replayLoading.value) return
   if (!hasAuthority('EVENT_REPLAY')) {
     ElMessage.warning('当前账号没有事件重放权限')
     return
   }
   const label = kind === 'outbox' ? '发送事件' : '消费记录'
-  await ElMessageBox.confirm(
-    `只会重放当前 DEAD ${label}，并保留原 eventId 和审计记录。确认继续？`,
-    '确认重放',
-    {
-      confirmButtonText: '确认重放',
-      cancelButtonText: '取消',
-      type: 'warning',
-    },
-  )
+  try {
+    await ElMessageBox.confirm(
+      `只会重放当前 DEAD ${label}，并保留原 eventId 和审计记录。确认继续？`,
+      '确认重放',
+      {
+        confirmButtonText: '确认重放',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
 
+  if (replayLoading.value) return
   replayLoading.value = true
   try {
     if (kind === 'outbox') {
@@ -239,8 +348,13 @@ const deadTotal = computed(
     + Number(overview.value?.inboxCounts?.DEAD ?? 0),
 )
 
-const headerBadge = computed(() => (deadTotal.value > 0 ? `待处理异常 ${deadTotal.value} 条` : '链路状态正常'))
-const headerBadgeTone = computed(() => (deadTotal.value > 0 ? 'warning' : 'primary'))
+const headerBadge = computed(() => {
+  if (overviewState.value === 'error') return '概览加载失败'
+  if (overviewState.value !== 'success') return '概览加载中'
+  return deadTotal.value > 0 ? `待处理异常 ${deadTotal.value} 条` : '链路状态正常'
+})
+const headerBadgeTone = computed(() => (overviewState.value !== 'success' || deadTotal.value > 0 ? 'warning' : 'primary'))
+const currentListError = computed(() => activeTab.value === 'outbox' ? outboxError.value : inboxError.value)
 const currentQuery = computed(() => (activeTab.value === 'outbox' ? outboxQuery : inboxQuery))
 
 onMounted(() => {
@@ -262,7 +376,8 @@ onMounted(() => {
       </template>
     </PageHeader>
 
-    <section class="event-status-rail" aria-label="事件状态概览">
+    <el-alert v-if="overviewState === 'error'" title="概览加载失败，请点击刷新重试" :description="overviewError" type="error" :closable="false" show-icon />
+    <section v-if="overviewState === 'success'" class="event-status-rail" aria-label="事件状态概览">
       <button
         v-for="status in ['PENDING', 'PROCESSING', 'SENT', 'DEAD']"
         :key="`outbox-${status}`"
@@ -289,7 +404,7 @@ onMounted(() => {
       </button>
     </section>
 
-    <el-card shadow="never" class="portal-panel event-metrics">
+    <el-card v-if="overviewState === 'success'" shadow="never" class="portal-panel event-metrics">
       <div class="metric-item">
         <span>平均发送延迟</span>
         <strong>{{ formatLatency(overview.averageSendLatencyMs) }}</strong>
@@ -315,6 +430,8 @@ onMounted(() => {
         <el-tab-pane label="Inbox 消费记录" name="inbox" />
       </el-tabs>
 
+      <el-alert v-if="currentListError" title="列表加载失败" :description="currentListError" type="error" :closable="false" show-icon />
+      <el-button v-if="currentListError" @click="activeTab === 'outbox' ? loadOutbox() : loadInbox()">重试列表</el-button>
       <el-form
         :inline="true"
         :model="currentQuery"
@@ -393,16 +510,34 @@ onMounted(() => {
         </el-form-item>
       </el-form>
 
+      <div v-if="hasAuthority('EVENT_REPLAY')" class="batch-toolbar">
+        <span>已选 {{ selectedRows.length }} 条（仅当前页 DEAD 记录）</span>
+        <el-button v-if="hasAuthority('EVENT_REPLAY')" type="danger" plain :disabled="!selectedRows.length || outboxLoading || inboxLoading" :loading="replayLoading" @click="replaySelected">
+          批量重放
+        </el-button>
+      </div>
+      <el-collapse v-if="hasAuthority('EVENT_REPLAY') && batchResults.length" class="batch-results">
+        <el-collapse-item :title="`${batchKind.toUpperCase()} 重放结果：成功 ${batchResults.filter((result) => result.success).length} / ${batchResults.length}`" name="results">
+          <div v-for="result in batchResults" :key="`${result.consumerName || ''}:${result.eventId}`" class="batch-result-row">
+            <el-tag :type="result.success ? 'success' : 'danger'" size="small">{{ result.success ? '成功' : '失败 / 未执行' }}</el-tag>
+            <span>{{ result.consumerName ? `${result.consumerName} / ` : '' }}{{ result.eventId }}：{{ result.message }}</span>
+          </div>
+        </el-collapse-item>
+      </el-collapse>
+
       <el-table
         v-if="activeTab === 'outbox'"
+        ref="eventTable"
         v-loading="outboxLoading"
         :data="outboxRows"
         class="portal-table"
         row-key="eventId"
+        @selection-change="(rows) => selectedRows = rows"
       >
         <template #empty>
-          <TableEmptyState :icon="Tickets" title="暂无 Outbox 事件" description="调整筛选条件，或先触发一条业务事件。" />
+          <TableEmptyState v-if="!outboxError" :icon="Tickets" title="暂无 Outbox 事件" description="调整筛选条件，或先触发一条业务事件。" />
         </template>
+        <el-table-column v-if="hasAuthority('EVENT_REPLAY')" type="selection" width="52" :selectable="canSelectReplay" />
         <el-table-column label="事件 ID" min-width="180">
           <template #default="{ row }"><span class="event-id" :title="row.eventId">{{ shortId(row.eventId) }}</span></template>
         </el-table-column>
@@ -418,21 +553,24 @@ onMounted(() => {
         <el-table-column label="操作" width="144" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link @click="openDetail('outbox', row)">详情</el-button>
-            <el-button v-if="row.status === 'DEAD' && hasAuthority('EVENT_REPLAY')" type="danger" link @click="replay('outbox', row)">重放</el-button>
+            <el-button v-if="row.status === 'DEAD' && hasAuthority('EVENT_REPLAY')" type="danger" link :disabled="replayLoading" @click="replay('outbox', row)">重放</el-button>
           </template>
         </el-table-column>
       </el-table>
 
       <el-table
         v-else
+        ref="eventTable"
         v-loading="inboxLoading"
         :data="inboxRows"
         class="portal-table"
         row-key="id"
+        @selection-change="(rows) => selectedRows = rows"
       >
         <template #empty>
-          <TableEmptyState :icon="Tickets" title="暂无 Inbox 记录" description="消费事件后会在这里留下处理结果。" />
+          <TableEmptyState v-if="!inboxError" :icon="Tickets" title="暂无 Inbox 记录" description="消费事件后会在这里留下处理结果。" />
         </template>
+        <el-table-column v-if="hasAuthority('EVENT_REPLAY')" type="selection" width="52" :selectable="canSelectReplay" />
         <el-table-column prop="consumerName" label="消费者" min-width="190" show-overflow-tooltip />
         <el-table-column label="事件 ID" min-width="180">
           <template #default="{ row }"><span class="event-id" :title="row.eventId">{{ shortId(row.eventId) }}</span></template>
@@ -446,7 +584,7 @@ onMounted(() => {
         <el-table-column label="操作" width="144" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link @click="openDetail('inbox', row)">详情</el-button>
-            <el-button v-if="row.status === 'DEAD' && hasAuthority('EVENT_REPLAY')" type="danger" link @click="replay('inbox', row)">重放</el-button>
+            <el-button v-if="row.status === 'DEAD' && hasAuthority('EVENT_REPLAY')" type="danger" link :disabled="replayLoading" @click="replay('inbox', row)">重放</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -477,7 +615,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer
+    <el-drawer append-to-body
       v-model="detailVisible"
       :title="detailKind === 'outbox' ? 'Outbox 事件详情' : 'Inbox 消费详情'"
       size="560px"
@@ -485,6 +623,7 @@ onMounted(() => {
       class="portal-drawer"
     >
       <div v-loading="detailLoading" class="event-detail">
+        <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
         <template v-if="detail">
           <div class="detail-badges">
             <span class="portal-badge portal-badge--muted">{{ shortId(detail.eventId) }}</span>
@@ -525,6 +664,31 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.batch-toolbar,
+.batch-result-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.batch-toolbar {
+  justify-content: space-between;
+  color: var(--admin-text-muted);
+}
+
+.batch-result-row {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.batch-result-row .el-tag {
+  flex-shrink: 0;
+}
+
+.batch-results {
+  margin-bottom: 16px;
+}
 .event-center {
   display: grid;
   gap: 16px;

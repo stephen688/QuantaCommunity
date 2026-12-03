@@ -1,4 +1,5 @@
 <script setup>
+import { createLatestRequest } from '../../utils/latest-request.js'
 import { reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Collection } from '@element-plus/icons-vue'
@@ -6,6 +7,7 @@ import PageHeader from '../../components/PageHeader.vue'
 import TableEmptyState from '../../components/TableEmptyState.vue'
 import { auditLogApi } from '../../api/auditLog'
 
+const listRequests = createLatestRequest()
 const tableLoading = ref(false)
 const list = ref([])
 const total = ref(0)
@@ -82,16 +84,22 @@ function buildPageParams() {
 }
 
 async function fetchList() {
+  const isCurrent = listRequests.begin()
   tableLoading.value = true
   loadError.value = null
   try {
     const res = await auditLogApi.page(buildPageParams())
-    list.value = res.list || []
+    if (!isCurrent()) return
+    list.value = Array.isArray(res?.records) ? res.records : []
     total.value = res.total || 0
   } catch (e) {
+    if (!isCurrent()) return
+    list.value = []
+    total.value = 0
     loadError.value = e?.message || '加载失败'
     ElMessage.error(loadError.value)
   } finally {
+    if (!isCurrent()) return
     tableLoading.value = false
     initialComplete.value = true
   }
@@ -126,18 +134,23 @@ function onSizeChange(size) {
 }
 
 const detailVisible = ref(false)
+const detailRequests = createLatestRequest(() => detailVisible.value)
 const detailLoading = ref(false)
 const detail = ref(null)
 
 async function openDetail(row) {
+  const isCurrent = detailRequests.begin()
   detailVisible.value = true
   detailLoading.value = true
   detail.value = null
   try {
-    detail.value = await auditLogApi.detail(row.id)
+    const result = await auditLogApi.detail(row.id)
+    if (isCurrent()) detail.value = result
   } catch (e) {
+    if (!isCurrent()) return
     ElMessage.error(e?.message || '加载详情失败')
   } finally {
+    if (!isCurrent()) return
     detailLoading.value = false
   }
 }
@@ -262,7 +275,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer
+    <el-drawer append-to-body
       v-model="detailVisible"
       title="审计详情"
       size="560px"

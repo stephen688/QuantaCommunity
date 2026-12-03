@@ -9,6 +9,19 @@ export const MANAGEMENT_ROLES = Object.freeze([
   'OPERATIONS_ADMIN',
 ])
 
+/** 路由、菜单和首页入口共用的页面读取门槛，与后端 Controller 保持一致。 */
+export const ADMIN_PAGE_ACCESS = Object.freeze({
+  user: { authority: 'USER_READ_ADMIN' },
+  content: { authority: 'CONTENT_READ_ADMIN' },
+  report: { authority: 'CONTENT_READ_ADMIN' },
+  answer: { authority: 'CONTENT_READ_ADMIN' },
+  comment: { authority: 'CONTENT_READ_ADMIN' },
+  identity: { authority: 'IDENTITY_AUDIT' },
+  events: { authority: 'EVENT_READ' },
+  'audit-logs': { authority: 'AUDIT_LOG_READ' },
+  knowledge: { roles: ['OPERATIONS_ADMIN'] },
+})
+
 function asList(value) {
   if (Array.isArray(value)) {
     return value.filter((item) => typeof item === 'string' && item.trim())
@@ -59,4 +72,35 @@ export function canAccessAdminPage(context = {}, meta = {}) {
   }
 
   return true
+}
+
+/**
+ * 已接入的管理接口在发送前检查权限，避免隐藏入口仍触发请求。
+ * 登录、安全上下文等身份入口不依赖尚未加载的权限；服务端仍独立执行授权。
+ * @param {{ securityLoaded?: boolean, roles?: string[], authorities?: string[] }} context
+ * @param {{ url?: string, method?: string, data?: object }} config Axios 请求配置
+ */
+export function canSendAdminRequest(context = {}, config = {}) {
+  const path = (config.url || '').split('?')[0]
+  const method = (config.method || 'get').toLowerCase()
+  const section = path.split('/')[2]
+  if (!path.startsWith('/admin/') || section === 'auth') return true
+
+  let access
+  if (['content', 'answer', 'comment'].includes(section)) {
+    if (method === 'get') access = ADMIN_PAGE_ACCESS.content
+    else if (method === 'delete') access = { authority: 'CONTENT_DELETE' }
+    else access = { authority: 'CONTENT_AUDIT' }
+    if (path.endsWith('/report/handle') && [1, 3].includes(Number(config.data?.handleResult))
+        && !canUseAdminAuthority(context, 'CONTENT_DELETE')) return false
+  } else if (section === 'moderation') access = ADMIN_PAGE_ACCESS.content
+  else if (section === 'user') access = method === 'get' ? ADMIN_PAGE_ACCESS.user : { authority: 'USER_BAN' }
+  else if (section === 'roles') access = method === 'get' ? ADMIN_PAGE_ACCESS.user : { authority: 'ROLE_MANAGE' }
+  else if (section === 'identityExam') access = ADMIN_PAGE_ACCESS.identity
+  else if (section === 'events') access = method === 'get' ? ADMIN_PAGE_ACCESS.events : { authority: 'EVENT_REPLAY' }
+  else if (section === 'audit-logs') access = ADMIN_PAGE_ACCESS['audit-logs']
+  else if (section === 'knowledge') access = ADMIN_PAGE_ACCESS.knowledge
+  else return true
+
+  return Boolean(context.securityLoaded) && canAccessAdminPage(context, access)
 }

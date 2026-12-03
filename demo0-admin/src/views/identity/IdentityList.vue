@@ -1,4 +1,5 @@
 <script setup>
+import { createLatestRequest } from '../../utils/latest-request.js'
 import { computed, reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { User, Stamp, Clock, CircleCheck, CircleClose } from '@element-plus/icons-vue'
@@ -7,6 +8,7 @@ import TableEmptyState from '../../components/TableEmptyState.vue'
 import { usePermission } from '../../composables/usePermission'
 import { identityExamApi } from '../../api/identityExam'
 
+const listRequests = createLatestRequest()
 const { hasAuthority } = usePermission()
 
 const tableLoading = ref(false)
@@ -23,6 +25,7 @@ const query = reactive({
 })
 
 const drawerVisible = ref(false)
+const detailRequests = createLatestRequest(() => drawerVisible.value)
 const detailLoading = ref(false)
 const detail = ref(null)
 
@@ -73,17 +76,21 @@ function friendlyListError(err) {
 }
 
 async function fetchList() {
+  const isCurrent = listRequests.begin()
   loadError.value = null
   tableLoading.value = true
   try {
     const data = await identityExamApi.page(buildPageParams())
+    if (!isCurrent()) return
     total.value = Number(data?.total ?? 0)
     list.value = Array.isArray(data?.records) ? data.records : []
   } catch (err) {
+    if (!isCurrent()) return
     list.value = []
     total.value = 0
     loadError.value = { message: friendlyListError(err) }
   } finally {
+    if (!isCurrent()) return
     tableLoading.value = false
     initialComplete.value = true
   }
@@ -132,20 +139,25 @@ function mergeIdentityDetail(row, apiDetail) {
 }
 
 async function openDetail(row) {
+  const isCurrent = detailRequests.begin()
   drawerVisible.value = true
   detail.value = mergeIdentityDetail(row, null)
   detailLoading.value = true
   try {
     const apiDetail = await identityExamApi.getById(row.authId)
-    detail.value = mergeIdentityDetail(row, apiDetail)
+    if (isCurrent()) detail.value = mergeIdentityDetail(row, apiDetail)
   } catch {
+    if (!isCurrent()) return
     drawerVisible.value = false
   } finally {
+    if (!isCurrent()) return
     detailLoading.value = false
   }
 }
 
 async function submitAudit(auditResult, reason = '') {
+  const isCurrent = detailRequests.current()
+  const originalDetail = detail.value
   const authId = detail.value?.authId
   if (!authId) return
   const payload = {
@@ -155,12 +167,13 @@ async function submitAudit(auditResult, reason = '') {
   }
   await identityExamApi.audit(payload)
   ElMessage.success(auditResult === 1 ? '审核已通过' : '已驳回')
-  rejectVisible.value = false
+  if (isCurrent()) rejectVisible.value = false
   await fetchList()
   try {
     const apiDetail = await identityExamApi.getById(authId)
-    detail.value = mergeIdentityDetail(detail.value, apiDetail)
+    if (isCurrent()) detail.value = mergeIdentityDetail(originalDetail, apiDetail)
   } catch {
+    if (!isCurrent()) return
     drawerVisible.value = false
   }
 }
@@ -279,8 +292,8 @@ onMounted(() => {
 
           <el-table-column prop="authId" label="认证ID" width="88" align="center" />
           <el-table-column prop="userId" label="用户ID" width="88" align="center" />
-          <el-table-column prop="realName" label="真实姓名" width="108" show-overflow-tooltip />
-          <el-table-column prop="schoolId" label="学号" width="120" show-overflow-tooltip />
+          <el-table-column prop="realName" label="真实姓名" min-width="108" show-overflow-tooltip />
+          <el-table-column prop="schoolId" label="学号" min-width="120" show-overflow-tooltip />
           <el-table-column label="审核状态" width="112" align="center">
             <template #default="{ row }">
               <el-tag
@@ -297,7 +310,7 @@ onMounted(() => {
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="createTime" label="申请时间" width="168" />
+          <el-table-column prop="createTime" label="申请时间" min-width="168" />
           <el-table-column label="操作" width="112" fixed="right" align="right" header-align="right">
             <template #default="{ row }">
               <el-button type="primary" plain size="small" class="action-detail" @click="openDetail(row)">查看</el-button>
@@ -321,7 +334,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-drawer
+    <el-drawer append-to-body
       v-model="drawerVisible"
       title="认证申请详情"
       size="520px"
