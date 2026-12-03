@@ -31,9 +31,12 @@ Page({
         method: 'POST',
         url: '/user/web-login/challenges/' + encodeURIComponent(challengeId) + '/confirm',
         data: {},
+        redirectOnUnauthorized: false,
       });
       if (result.ok && result.data === 'CONFIRMED') {
         this.setData({ finished: true, message: '已确认，请回到网页。' });
+      } else if (!result.ok && result.errorType === 'unauthorized') {
+        this.setData({ message: '手机登录已失效，请再点一次确认。' });
       } else {
         this.setData({ message: '确认未完成。请检查登录状态，或在网页刷新后重扫。' });
       }
