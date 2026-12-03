@@ -3,7 +3,6 @@ package com.quanta.demo0.content.service.impl;
 import com.quanta.demo0.search.service.TrendingCacheInvalidator;
 import com.quanta.demo0.moderation.enums.ModerationTargetType;
 import com.quanta.demo0.content.entity.Content;
-import com.quanta.demo0.content.entity.ContentImage;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.platform.common.enums.AuditStatus;
 import com.quanta.demo0.notification.enums.NotificationType;
@@ -147,9 +146,8 @@ public class ContentAuditServiceImpl implements ContentAuditService {
 
         if (Integer.valueOf(0).equals(content.getIsDeleted())) {
             // 过审、新帖事件和其他下游事件同事务提交。
-            List<ContentImage> images = contentMapper.selectImagesBatchByContentIds(List.of(contentId));
             contentEventProducer.createBotPostPublishedEvent(content,
-                    images == null ? List.of() : images.stream().map(ContentImage::getImageUrl).toList());
+                    () -> contentMapper.selectImagesBatchByContentIds(List.of(contentId)));
         }
 
         // 审核状态和 Feed Outbox 在同一个事务中提交。

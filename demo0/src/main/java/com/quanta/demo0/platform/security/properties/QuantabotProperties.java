@@ -20,4 +20,7 @@ public class QuantabotProperties {
 
     /** bot 昵称（@ 卡片插入文本、mention 文本检测口径）。 */
     private String botNickname = "框框";
+
+    /** 新帖过审后主动触发 Bot。当前点名入口始终沿用自己的开关和权限。 */
+    private boolean postPublishedEnabled;
 }

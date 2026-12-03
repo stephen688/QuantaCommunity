@@ -1,6 +1,7 @@
 package com.quanta.demo0.content.mq.producer;
 
 import com.quanta.demo0.content.entity.Content;
+import com.quanta.demo0.content.entity.ContentImage;
 import com.quanta.demo0.content.exception.ContentFailedException;
 import com.quanta.demo0.content.mq.message.ContentTopicTagMessage;
 import com.quanta.demo0.content.mq.message.BotPostPublishedMessage;
@@ -11,6 +12,7 @@ import com.quanta.demo0.moderation.mq.message.ModerationTaskMessage;
 import com.quanta.demo0.platform.mq.enums.OutboxEventType;
 import com.quanta.demo0.platform.mq.producer.OutboxEventAppender;
 import com.quanta.demo0.platform.mq.exception.OutboxInsertFailedException;
+import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +25,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * 内容域可靠事件生产者：构造内容审核、Feed 校准和主题标签消息。
@@ -55,6 +58,7 @@ public class ContentEventProducer {
 
     private final OutboxEventAppender outboxEventAppender;
     private final FeedEventProducer feedEventProducer;
+    private final QuantabotProperties quantabotProperties;
 
     /**
      * 在内容发布事务中创建审核事件。
@@ -166,11 +170,15 @@ public class ContentEventProducer {
         }
     }
 
-    /** 与审核事务一起登记公开新帖，同一个帖子始终使用同一个事件 ID。 */
+    /** 启用主动回复后，与审核事务一起登记公开新帖。关闭时跳过图片查询和 Outbox 写入。 */
     @Transactional
-    public String createBotPostPublishedEvent(Content content, List<String> imageUrls) {
+    public void createBotPostPublishedEvent(Content content, Supplier<List<ContentImage>> loadImages) {
+        if (!quantabotProperties.isPostPublishedEnabled()) {
+            return;
+        }
         requireContent(content, "Bot 新帖发布事件");
         Long postId = content.getContentId();
+        List<ContentImage> images = loadImages.get();
         String eventId = UUID.nameUUIDFromBytes(
                 ("bot-post-published-v1:" + postId).getBytes(StandardCharsets.UTF_8)).toString();
         String eventType = OutboxEventType.BOT_POST_PUBLISHED.getCode();
@@ -186,10 +194,10 @@ public class ContentEventProducer {
                 .contentType(content.getContentType())
                 .title(content.getTitle())
                 .content(content.getContent())
-                .images(List.copyOf(imageUrls))
+                .images(images == null ? List.of() : images.stream().map(ContentImage::getImageUrl).toList())
                 .build();
         try {
-            return outboxEventAppender.appendIfAbsent(
+            outboxEventAppender.appendIfAbsent(
                     eventId, eventType, ModerationTargetType.CONTENT.name(), postId, message);
         } catch (OutboxEventAppender.PayloadTooLargeException exception) {
             throw payloadTooLarge(exception);

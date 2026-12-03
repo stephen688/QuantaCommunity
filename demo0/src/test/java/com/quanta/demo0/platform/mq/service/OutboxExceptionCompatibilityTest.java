@@ -18,6 +18,7 @@ import com.quanta.demo0.platform.mq.mapper.OutboxEventMapper;
 import com.quanta.demo0.platform.mq.producer.OutboxEventAppender;
 import com.quanta.demo0.platform.mq.properties.OutboxDispatchProperties;
 import com.quanta.demo0.platform.mq.service.impl.OutboxEventServiceImpl;
+import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -39,7 +40,7 @@ class OutboxExceptionCompatibilityTest {
     void contentInsertFailureUsesLegacyContentExceptionAndMessage() {
         OutboxEventMapper mapper = mapperReturning(0);
         ContentEventProducer producer = new ContentEventProducer(appender(mapper),
-                new FeedEventProducer(appender(mapper)));
+                new FeedEventProducer(appender(mapper)), new QuantabotProperties());
 
         ContentFailedException exception = assertThrows(ContentFailedException.class,
                 () -> producer.createContentModerationEvent(content(), List.of()));
@@ -87,7 +88,7 @@ class OutboxExceptionCompatibilityTest {
     void payloadLimitUsesLegacyContentExceptionAndMessage() {
         OutboxEventMapper mapper = mapperReturning(1);
         ContentEventProducer producer = new ContentEventProducer(appender(mapper),
-                new FeedEventProducer(appender(mapper)));
+                new FeedEventProducer(appender(mapper)), new QuantabotProperties());
         Content oversized = Content.builder()
                 .contentId(10L)
                 .contentType(1)
