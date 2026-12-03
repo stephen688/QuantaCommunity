@@ -1,0 +1,20 @@
+{
+  "name": "Quanta Community",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "mp-weixin": {
+    "appid": "wx6af8baf31b0d42f4",
+    "setting": {
+      "urlCheck": true
+    },
+    "usingComponents": true,
+    "libVersion": "3.15.2",
+    "style": "v2",
+    "sitemapLocation": "sitemap.json"
+  },
+  "uniStatistics": {
+    "enable": false
+  },
+  "vueVersion": "3"
+}

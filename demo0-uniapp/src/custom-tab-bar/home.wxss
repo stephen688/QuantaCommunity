@@ -1,0 +1,14 @@
+/* 四个 Tab 页面使用统一橙色导航，旧 .tabbar 保留为异常选中态兜底。 */
+.home-tab { position: fixed; bottom: 0; left: 0; right: 0; z-index: 999; box-sizing: border-box; border-top: 1rpx solid rgba(233,226,222,.6); background: rgba(255,255,255,.94); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: 0 -6rpx 24rpx rgba(255,219,197,.055); }
+.home-tab__row { display: flex; align-items: center; height: 108rpx; }
+.home-tab__item { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7rpx; color: #7b8190; font-size: 22rpx; line-height: 1.1; }
+.home-tab__item--active { color: #c94f00; }
+.home-tab__icon { display: block; width: 40rpx; height: 40rpx; }
+.home-tab__publish { display: flex; align-items: center; justify-content: center; width: 76rpx; height: 76rpx; border-radius: 21rpx; background: linear-gradient(145deg,#ffb077 0%,#ff873f 44%,#ff6700 100%); box-shadow: 0 6rpx 22rpx rgba(255,132,63,.13); }
+.home-tab__plus { width: 34rpx; height: 34rpx; position: relative; }
+.home-tab__plus::before, .home-tab__plus::after { content: ''; position: absolute; left: 50%; top: 50%; border-radius: 3rpx; background: #fff; transform: translate(-50%,-50%); }
+.home-tab__plus::before { width: 32rpx; height: 5rpx; }
+.home-tab__plus::after { width: 5rpx; height: 32rpx; }
+.home-tab__message { position: relative; }
+.home-tab__unread { position: absolute; right: -6rpx; top: -3rpx; width: 12rpx; height: 12rpx; background: #ee746a; border-radius: 50%; border: 2rpx solid #fff; }
+.home-tab__pressed { opacity: .65; }
