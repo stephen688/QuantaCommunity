@@ -4,11 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quanta.demo0.content.config.ContentMQConfig;
 import com.quanta.demo0.content.entity.Content;
+import com.quanta.demo0.content.entity.ContentImage;
 import com.quanta.demo0.content.mq.message.BotPostPublishedMessage;
 import com.quanta.demo0.content.mq.producer.ContentEventProducer;
 import com.quanta.demo0.feed.mq.producer.FeedEventProducer;
 import com.quanta.demo0.platform.mq.config.RabbitMQConfig;
 import com.quanta.demo0.platform.mq.producer.OutboxEventAppender;
+import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import org.mockito.ArgumentCaptor;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
@@ -24,9 +26,23 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /** 内容域过审事件独立投递和幂等契约测试。 */
 class OutboxRouteRegistryBotPostPublishedTest {
+    @Test
+    void approvalsDoNotEnqueueProactiveBotWorkByDefault() {
+        var appender = mock(OutboxEventAppender.class);
+        var producer = new ContentEventProducer(appender, mock(FeedEventProducer.class), new QuantabotProperties());
+        var post = Content.builder().contentId(42L).publishUserId(7L).contentType(2).build();
+
+        producer.createBotPostPublishedEvent(post, () -> {
+            throw new AssertionError("主动回复关闭时无需读取帖子图片");
+        });
+
+        verifyNoInteractions(appender);
+    }
+
     @Test
     void publishedPostsUseDedicatedRoutingAndRetry() {
         var routes = new OutboxRouteRegistry(new ObjectMapper().findAndRegisterModules());
@@ -50,13 +66,16 @@ class OutboxRouteRegistryBotPostPublishedTest {
     @Test
     void approvalsRegisterTheSameStableEventIdAndCopyThePostSnapshot() throws Exception {
         var appender = mock(OutboxEventAppender.class);
-        var producer = new ContentEventProducer(appender, mock(FeedEventProducer.class));
+        var properties = new QuantabotProperties();
+        properties.setPostPublishedEnabled(true);
+        var producer = new ContentEventProducer(appender, mock(FeedEventProducer.class), properties);
         var post = Content.builder().contentId(42L).publishUserId(7L)
                 .contentType(2).title("选课").content("如何退课？").build();
         List<String> images = List.of("https://example.test/course.jpg");
+        var imageRows = images.stream().map(url -> ContentImage.builder().imageUrl(url).build()).toList();
 
-        producer.createBotPostPublishedEvent(post, images);
-        producer.createBotPostPublishedEvent(post, images);
+        producer.createBotPostPublishedEvent(post, () -> imageRows);
+        producer.createBotPostPublishedEvent(post, () -> imageRows);
 
         var messages = ArgumentCaptor.forClass(BotPostPublishedMessage.class);
         String eventId = "6e0414bf-dd55-3400-b6c4-f7a24814034f";

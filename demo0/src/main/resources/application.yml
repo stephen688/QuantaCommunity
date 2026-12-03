@@ -308,3 +308,4 @@ quanta:
 quantabot:
   bot-user-id: 10000
   bot-nickname: 框框
+  post-published-enabled: ${QUANTABOT_POST_PUBLISHED_ENABLED:false}

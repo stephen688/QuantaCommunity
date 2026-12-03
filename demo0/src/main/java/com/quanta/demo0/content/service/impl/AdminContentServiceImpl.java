@@ -9,7 +9,6 @@ import com.quanta.demo0.content.dto.ContentAdminQueryDTO;
 import com.quanta.demo0.content.dto.ContentAuditDTO;
 import com.quanta.demo0.platform.security.context.BaseContext;
 import com.quanta.demo0.content.entity.Content;
-import com.quanta.demo0.content.entity.ContentImage;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.answer.vo.AnswerSnapshotVO;
 import com.quanta.demo0.answer.service.AnswerCounterService;
@@ -240,9 +239,8 @@ public class AdminContentServiceImpl  implements AdminContentService {
             // 人工待审/驳回→通过也属于增量打标入口；仅可见内容，标签任务与审核同事务。
             if (auditDTO.getAuditResult() == 1 && Integer.valueOf(0).equals(content.getIsDeleted())) {
                 contentEventProducer.createContentTopicTagEvent(auditDTO.getContentId());
-                List<ContentImage> images = contentMapper.selectImagesBatchByContentIds(List.of(content.getContentId()));
                 contentEventProducer.createBotPostPublishedEvent(content,
-                        images == null ? List.of() : images.stream().map(ContentImage::getImageUrl).toList());
+                        () -> contentMapper.selectImagesBatchByContentIds(List.of(content.getContentId())));
             }
 
             // 帖子审核状态和 ES 校准事件在同一个事务中提交。
