@@ -68,6 +68,22 @@ CREATE TABLE IF NOT EXISTS tb_content_image (
     KEY idx_submission_content_image (content_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS tb_content_like (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    content_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    create_time DATETIME NULL,
+    UNIQUE KEY uk_tb_content_like (content_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tb_content_collect (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    content_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    create_time DATETIME NULL,
+    UNIQUE KEY uk_tb_content_collect (content_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS tb_comment_like (
     id BIGINT NOT NULL PRIMARY KEY AUTO_INCREMENT,
     comment_id BIGINT NOT NULL,

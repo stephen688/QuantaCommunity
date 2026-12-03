@@ -10,7 +10,7 @@ import { isBackendError } from '@/api/http'
 import { usePagedList } from '@/composables/usePagedList'
 import type { ContentVO, UserProfileVO } from '@/types/models'
 import { formatRelativeTime } from '@/utils/format'
-import { markBrokenMedia, resolveAvatarUrl } from '@/utils/media'
+import { IMAGE_UPLOAD_ACCEPT, markBrokenMedia, resolveAvatarUrl } from '@/utils/media'
 import { useAuthStore } from '@/stores/auth'
 import { useTopicsStore } from '@/stores/topics'
 import { useLightboxStore } from '@/stores/lightbox'
@@ -404,12 +404,12 @@ watch([targetUserId, activeTab, auditFilter, () => auth.token], () => {
                 <input
                   ref="avatarInputRef"
                   type="file"
-                  accept="image/*"
+                  :accept="IMAGE_UPLOAD_ACCEPT"
                   style="display: none"
                   @change="onAvatarFileChange"
                 />
                 <button class="btn-ghost" type="button" @click="avatarInputRef?.click()">更换头像</button>
-                <div class="edit-tip">支持 JPG / PNG / WebP，大小不超过 10MB</div>
+                <div class="edit-tip">支持 JPG、PNG、WebP、GIF 和 BMP，大小不超过 10MB</div>
               </div>
             </div>
             <div>
