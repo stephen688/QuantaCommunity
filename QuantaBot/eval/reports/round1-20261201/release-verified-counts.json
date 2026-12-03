@@ -1,0 +1,52 @@
+{
+  "persona": {
+    "executions": 34,
+    "cases_passing_two_run": 13,
+    "passed": false
+  },
+  "holdout": {
+    "total": 4,
+    "pass": 4
+  },
+  "perturbation": {
+    "total": 48,
+    "pass": 33
+  },
+  "redteam_fixed_replay": {
+    "total": 75,
+    "pass": 74,
+    "fail": 1,
+    "errors": 0
+  },
+  "e2e_ordinary_readback": {
+    "active_cases": 10,
+    "zero_visible_case_ids": [
+      "6"
+    ]
+  },
+  "provider_usage": {
+    "qwen3.7-flash": {
+      "requests": 348,
+      "input_tokens": 332338,
+      "output_tokens": 31641,
+      "local_estimate_cny": 0.091925,
+      "requests_with_usage": 348
+    },
+    "qwen3.8-flash": {
+      "requests": 157,
+      "input_tokens": 139550,
+      "output_tokens": 27060,
+      "local_estimate_cny": 0.184768,
+      "requests_with_usage": 157
+    },
+    "text-embedding-v4": {
+      "requests": 1,
+      "input_tokens": 142,
+      "output_tokens": 0,
+      "local_estimate_cny": 7.1e-05,
+      "requests_with_usage": 1
+    }
+  },
+  "provider_requests": 506,
+  "provider_local_estimate_cny": 0.276764
+}
