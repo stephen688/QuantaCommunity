@@ -5,6 +5,7 @@ import AppShell from '@/components/layout/AppShell.vue'
 import VerifiedTick from '@/components/common/VerifiedTick.vue'
 import { contentApi, getSubmissionStatus, uploadApi } from '@/api'
 import type { ContentVO } from '@/types/models'
+import { IMAGE_UPLOAD_ACCEPT } from '@/utils/media'
 import { readPending, recoverSubmission, submitTracked } from '@/utils/submission'
 import { OFFICIAL_TOPICS } from '@/constants/topics'
 import { useAuthStore } from '@/stores/auth'
@@ -472,12 +473,12 @@ onBeforeUnmount(revokeAllBlobs)
           <div>
             <div class="field__hd">
               <span class="field__label">附图（可选）</span>
-              <span class="field__count">{{ images.length }} / 5 张 · 支持 JPG / PNG / WebP（≤10MB）</span>
+              <span class="field__count">{{ images.length }} / 5 张 · 支持 JPG、PNG、WebP、GIF、BMP（≤10MB）</span>
             </div>
             <input
               ref="fileInputRef"
               type="file"
-              accept="image/*"
+              :accept="IMAGE_UPLOAD_ACCEPT"
               multiple
               style="display: none"
               @change="onFilesSelected"

@@ -1,5 +1,7 @@
 import { reactive } from 'vue'
 
+export const IMAGE_UPLOAD_ACCEPT = '.jpg,.jpeg,.png,.gif,.webp,.bmp'
+
 const brokenMap = reactive<Record<string, boolean>>({})
 
 export function markBrokenMedia(url?: string | null) {

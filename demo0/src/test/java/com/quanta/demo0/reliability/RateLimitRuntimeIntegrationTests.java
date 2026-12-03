@@ -14,6 +14,7 @@ import com.quanta.demo0.platform.mq.producer.ReliableRabbitPublisher;
 import com.quanta.demo0.platform.oss.service.AliOssService;
 import com.quanta.demo0.platform.security.constant.JwtClaimsConstant;
 import com.quanta.demo0.platform.security.properties.RateLimitProperties;
+import com.quanta.demo0.platform.security.service.AuthenticationSnapshotCache;
 import com.quanta.demo0.platform.security.utils.JwtUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,6 +52,7 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -68,8 +70,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>HTTP 请求经过真实 JWT、Spring Security、Controller、评论事务、MySQL 和
  * Redis；审核重复投递使用真实 Inbox/审核工作流，仅替换外部机审结论为 PASS。
- * 本类只验证同源 IP 与场景共享额度、429 副作用边界以及一条评论的可见性和事件幂等，
- * 不承担全量接口回归、上传 OSS 或压力测试。</p>
+ * 带图发帖使用 OSS 替身，人工审核和详情读回仍走真实 HTTP 与数据源。</p>
  */
 @Testcontainers
 @SpringBootTest(
@@ -89,6 +90,7 @@ import static org.mockito.Mockito.when;
                 "spring.elasticsearch.port=1",
                 "spring.elasticsearch.scheme=http",
                 "spring.ai.openai.api-key=test-only-no-network",
+                "spring.ai.openai.base-url=http://127.0.0.1:1",
                 "spring.ai.qwen-openai.api-key=test-only-no-network",
                 "quanta.jwt.user-secret-key=rate-limit-runtime-test-secret-0123456789",
                 "quanta.jwt.user-ttl=3600000",
@@ -177,6 +179,9 @@ class RateLimitRuntimeIntegrationTests {
     private RateLimitProperties rateLimitProperties;
 
     @Autowired
+    private AuthenticationSnapshotCache authentication;
+
+    @Autowired
     private OutboxDispatcher outboxDispatcher;
 
     @Autowired
@@ -206,6 +211,9 @@ class RateLimitRuntimeIntegrationTests {
 
     @MockitoBean
     private com.quanta.demo0.rag.vector.VectorStoreInitializer vectorStoreInitializer;
+
+    @MockitoBean
+    private com.quanta.demo0.rag.vector.ContentVectorSyncService contentVectorSyncService;
 
     @BeforeEach
     void resetIsolatedData() {
@@ -375,17 +383,6 @@ class RateLimitRuntimeIntegrationTests {
         assertThat(count("tb_content_comment")).isEqualTo(commentsBeforeAuth);
         assertThat(count("tb_outbox_event")).isEqualTo(outboxBeforeAuth);
 
-        ResponseEntity<String> content = postJson(
-                "/content/publish",
-                token,
-                Map.of(
-                        "contentType", 1,
-                        "title", "限流入口帖子 happy path",
-                        "content", "验证帖子入口在多维度限流开启时仍可用",
-                        "images", List.of()));
-        assertThat(content.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(json(content).path("code").asInt()).isEqualTo(200);
-
         ResponseEntity<String> answer = postJson(
                 "/answer/publish",
                 token,
@@ -398,9 +395,9 @@ class RateLimitRuntimeIntegrationTests {
         when(aliOssService.upload(any(byte[].class), any(String.class)))
                 .thenReturn("https://example.test/runtime.png");
         MultipartBodyBuilder multipart = new MultipartBodyBuilder();
-        multipart.part("file", new ByteArrayResource(new byte[]{
-                (byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
-        }) {
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGO8AAAAASUVORK5CYII=");
+        multipart.part("file", new ByteArrayResource(png) {
             @Override
             public String getFilename() {
                 return "runtime.png";
@@ -416,8 +413,49 @@ class RateLimitRuntimeIntegrationTests {
                 String.class);
         assertThat(upload.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(json(upload).path("code").asInt()).isEqualTo(200);
-        assertThat(json(upload).path("data").asText())
-                .isEqualTo("https://example.test/runtime.png");
+        String imageUrl = json(upload).path("data").asText();
+        assertThat(imageUrl).isEqualTo("https://example.test/runtime.png");
+
+        ResponseEntity<String> content = postJson(
+                "/content/publish",
+                token,
+                Map.of(
+                        "contentType", 1,
+                        "title", "限流入口帖子 happy path",
+                        "content", "验证帖子入口在多维度限流开启时仍可用",
+                        "images", List.of(imageUrl)));
+        assertThat(content.getStatusCode()).isEqualTo(HttpStatus.OK);
+        JsonNode published = json(content);
+        assertThat(published.path("code").asInt()).isEqualTo(200);
+        long contentId = published.path("data").path("contentId").asLong();
+        assertThat(contentId).isPositive();
+
+        String readerToken = normalToken(SECOND_USER_ID);
+        HttpHeaders readerHeaders = new HttpHeaders();
+        readerHeaders.set("authorization", readerToken);
+        HttpEntity<Void> readerRequest = new HttpEntity<>(readerHeaders);
+        String detailUrl = "/content/detail/" + contentId;
+        JsonNode pending = json(restTemplate.exchange(detailUrl, HttpMethod.GET, readerRequest, String.class));
+        assertThat(pending.path("code").asInt()).isEqualTo(400);
+        assertThat(pending.path("msg").asText()).isEqualTo("内容未通过审核");
+
+        Map<String, Object> approval = Map.of("contentId", contentId, "auditResult", 1);
+        assertThat(postJson("/admin/content/audit", readerToken, approval).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        jdbcTemplate.update("INSERT INTO user_role(user_id, role_code, created_by) VALUES (?, 'CONTENT_AUDITOR', ?)",
+                THIRD_USER_ID, THIRD_USER_ID);
+        // 测试直接写角色表，像正常授予角色一样使旧认证快照失效。
+        authentication.evict(THIRD_USER_ID);
+        ResponseEntity<String> audit = postJson("/admin/content/audit", normalToken(THIRD_USER_ID), approval);
+        assertThat(audit.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json(audit).path("code").asInt()).isEqualTo(200);
+
+        JsonNode visible = json(restTemplate.exchange(detailUrl, HttpMethod.GET, readerRequest, String.class));
+        assertThat(visible.path("code").asInt()).isEqualTo(200);
+        assertThat(visible.path("data").path("images").get(0).asText()).isEqualTo(imageUrl);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM tb_outbox_event WHERE aggregate_id=? AND event_type='SEARCH_RECONCILE_REQUESTED'",
+                Integer.class, contentId)).isEqualTo(1);
     }
 
     /**
