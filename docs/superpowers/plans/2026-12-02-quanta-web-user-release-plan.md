@@ -167,7 +167,8 @@ GET /content/browse?topicId=career_internship&contentType=2&answerStatus=ALL&sor
 **文件** `demo0/src/test/java/com/quanta/demo0/reliability/ReadPathCacheRuntimeIntegrationTests.java`、`demo0-web/vite.config.ts`、实际部署的静态路由与反代配置、`demo0/docs/api-test/TEST_PLAN.md`、`RESULTS.md`。路由要求同步到已有的 `demo0/docker-deploy-plan.md`，方便确认部署归属。
 
 - [ ] **修测试前置条件** 缓存运行态测试依赖开发登录。隔离副本全量测试的 9 个失败都卡在登录 403；仅为该测试类打开开关后 12 项通过。将 `quanta.security.dev-login-enabled=true` 显式配置在该类测试上下文，再跑 `mvn '-Dtest=ReadPathCacheRuntimeIntegrationTests,AdminPasswordLoginIntegrationTests' test`，同时保留关闭开发登录的用例。
-- [ ] **锁定候选版本** 从同一份代码构建 Web 和后端，记录前端构建、后端版本、微信小程序版本及配置开关。使用同源 HTTPS，验证 `/api/**` 到后端，`/ws` 支持 Upgrade，刷新 `/post/<id>` 和带参数的 `/topics` 仍能进入客户端路由。
+- [x] **本地同源验证** 用社区候选 `a551f35` 验证受信任的本地 TLS、`/api/**`、认证 WSS 握手与 `/post/<id>`、`/topics` 的 SPA 回退。构建指纹、隔离数据及服务替身记录见 [API 结果](../../../demo0/docs/api-test/RESULTS.md)。
+- [ ] **锁定部署候选** 记录前端和后端构建、微信小程序版本与配置开关。用实际部署域名复验同源 HTTPS、真实 API、WSS 和深链接刷新。
 - [ ] **复测** 在隔离环境执行 `npm run build`、`mvn test`，结合 [API 测试计划](../../../demo0/docs/api-test/TEST_PLAN.md) 跑受影响的 01、02、03、04、08、09 系列。接口验收检查 `Result.code`、实际业务记录、权限和最终可见性。涉及审核、通知或幂等的真实链路检查 Outbox、Inbox 与重复投递的最终记录。
 - [ ] **同版验收** 游客逛首页并点原帖 → 微信真机扫码确认 → 浏览和搜索翻页 → 上传并发布 → 管理审核 → 另一账号回答或评论 → 通知到达并定位 → 超时恢复原提交。真实微信、OSS、搜索、审核、通知依赖分别记录；实际依赖未就绪时标为阻塞。
 - [ ] **审查和回退** 跨模块、权限、公开契约、SQL 变更按 §6 做独立审查。每轮只检查本次 diff 和受影响调用链。同一问题两次定向处理后仍失败，先保留日志和差异并停止继续重跑。发布顺序为兼容后端、需要的确认页、Web。回退用上一版 Web 及服务，扫码可关闭入口，话题查询沿用现有数据。执行结果集中回写 `RESULTS.md`。
