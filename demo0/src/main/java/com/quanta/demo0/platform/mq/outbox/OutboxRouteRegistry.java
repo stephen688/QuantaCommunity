@@ -14,6 +14,7 @@ import com.quanta.demo0.platform.mq.enums.OutboxEventType;
 
 import com.quanta.demo0.comment.mq.message.BotMentionMessage;
 import com.quanta.demo0.content.mq.message.ContentTopicTagMessage;
+import com.quanta.demo0.content.mq.message.BotPostPublishedMessage;
 import com.quanta.demo0.feed.mq.message.FeedDeleteMessage;
 import com.quanta.demo0.feed.mq.message.FeedPushMessage;
 import com.quanta.demo0.feed.mq.message.HotScoreMessage;
@@ -23,6 +24,8 @@ import com.quanta.demo0.moderation.mq.message.ModerationTaskMessage;
 import com.quanta.demo0.notification.mq.message.NotificationEventMessage;
 import com.quanta.demo0.platform.mq.message.OutboxRoute;
 import com.quanta.demo0.search.mq.message.SearchReconcileMessage;
+import com.quanta.demo0.user.mq.config.UserAccessSyncMQConfig;
+import com.quanta.demo0.user.mq.message.UserAccessSyncMessage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -42,6 +45,13 @@ public class OutboxRouteRegistry {
      * 3. payload 反序列化成什么消息。
      */
     public OutboxRoute resolve(OutboxEvent event) {
+        if (OutboxEventType.USER_ACCESS_SYNC_REQUESTED.getCode().equals(event.getEventType())) {
+            return OutboxRoute.builder()
+                    .exchange(UserAccessSyncMQConfig.EXCHANGE)
+                    .routingKey(UserAccessSyncMQConfig.ROUTING_KEY)
+                    .message(deserializePayload(event.getPayload(), UserAccessSyncMessage.class))
+                    .build();
+        }
        // 审核事件
         if (OutboxEventType.MODERATION_REQUESTED
                 .getCode()
@@ -141,6 +151,13 @@ NotificationMQConfig.NOTIFICATION_ROUTING_KEY
         /**
          * bot 触发事件（C-1）：路由到 quantabot 拓扑。
          */
+        if (OutboxEventType.BOT_POST_PUBLISHED.getCode().equals(event.getEventType())) {
+            return OutboxRoute.builder()
+                    .exchange(ContentMQConfig.BOT_MENTION_EXCHANGE)
+                    .routingKey(ContentMQConfig.BOT_POST_ROUTING_KEY)
+                    .message(deserializePayload(event.getPayload(), BotPostPublishedMessage.class))
+                    .build();
+        }
         if (OutboxEventType.BOT_MENTION_REQUESTED.getCode().equals(event.getEventType())) {
             BotMentionMessage message = deserializePayload(event.getPayload(), BotMentionMessage.class);
 

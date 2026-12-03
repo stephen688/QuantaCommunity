@@ -151,6 +151,17 @@ public class FeedQueryServiceImpl implements FeedQueryService {
         if (snapshots == null || snapshots.isEmpty()) {
             return new ArrayList<>();
         }
+        List<Long> contentIds = snapshots.stream()
+                .map(ContentSnapshotVO::getContentId)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, List<String>> imageUrlsByContentId = contentIds.isEmpty()
+                ? Collections.emptyMap()
+                : contentQueryService.getContentImageUrlsBatch(contentIds);
+        if (imageUrlsByContentId == null) {
+            imageUrlsByContentId = Collections.emptyMap();
+        }
+        Map<Long, List<String>> imageMap = imageUrlsByContentId;
         List<Long> userIds = snapshots.stream().map(ContentSnapshotVO::getPublishUserId)
                 .filter(Objects::nonNull).distinct().toList();
         Map<Long, UserAuthInfoVO> authors = authorProfileCache.getAll(userIds);
@@ -175,6 +186,7 @@ public class FeedQueryServiceImpl implements FeedQueryService {
                     .nickName(author.getNickName())
                     .quantaDepartment(author.getQuantaDepartment())
                     .quantaBatch(author.getQuantaBatch())
+                    .images(imageMap.getOrDefault(snapshot.getContentId(), List.of()))
                     .isLiked(contentInteractionService.isContentLiked(
                             snapshot.getContentId(), visitorUserId))
                     .isCollected(contentInteractionService.isContentCollected(

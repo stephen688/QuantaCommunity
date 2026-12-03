@@ -4,17 +4,20 @@ import com.quanta.demo0.user.entity.User;
 import com.quanta.demo0.platform.common.exception.NoFoundException;
 import com.quanta.demo0.user.mapper.UserMapper;
 import com.quanta.demo0.platform.audit.service.AdminAuditRecorder;
+import com.quanta.demo0.platform.mq.entity.OutboxEvent;
+import com.quanta.demo0.platform.mq.service.OutboxEventService;
+import com.quanta.demo0.user.mq.producer.UserAccessSyncProducer;
 import com.quanta.demo0.search.service.TrendingCacheInvalidator;
 import com.quanta.demo0.user.service.UserReadCacheInvalidator;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.Answers;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -44,7 +47,7 @@ class AdminUserServiceImplTrendingCacheTest {
     @EnumSource(Operation.class)
     void successfulAccountStatusChangeRegistersTrendingInvalidation(Operation operation) {
         Fixture fixture = fixture();
-        when(fixture.userMapper.getById(7L)).thenReturn(existingUser(7L));
+        when(fixture.userMapper.getByIdForUpdate(7L)).thenReturn(existingUser(7L));
         when(fixture.userMapper.updateById(any(User.class))).thenReturn(1);
 
         assertThatNoException().isThrownBy(() -> operation.invoke(fixture.service, 7L));
@@ -56,7 +59,7 @@ class AdminUserServiceImplTrendingCacheTest {
     @EnumSource(Operation.class)
     void missingUserDoesNotInvalidateTrending(Operation operation) {
         Fixture fixture = fixture();
-        when(fixture.userMapper.getById(7L)).thenReturn(null);
+        when(fixture.userMapper.getByIdForUpdate(7L)).thenReturn(null);
 
         assertThatThrownBy(() -> operation.invoke(fixture.service, 7L))
                 .isInstanceOf(NoFoundException.class);
@@ -68,7 +71,7 @@ class AdminUserServiceImplTrendingCacheTest {
     @EnumSource(Operation.class)
     void failedAccountStatusUpdateDoesNotInvalidateTrending(Operation operation) {
         Fixture fixture = fixture();
-        when(fixture.userMapper.getById(7L)).thenReturn(existingUser(7L));
+        when(fixture.userMapper.getByIdForUpdate(7L)).thenReturn(existingUser(7L));
         doThrow(new IllegalStateException("database unavailable"))
                 .when(fixture.userMapper).updateById(any(User.class));
 
@@ -81,12 +84,16 @@ class AdminUserServiceImplTrendingCacheTest {
     private Fixture fixture() {
         AdminUserServiceImpl service = new AdminUserServiceImpl();
         UserMapper userMapper = mock(UserMapper.class);
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class, Answers.RETURNS_DEEP_STUBS);
+        UserAccessSyncProducer producer = mock(UserAccessSyncProducer.class);
+        OutboxEventService outbox = mock(OutboxEventService.class);
+        when(producer.enqueue(eq(7L), any(), anyInt())).thenReturn("account-sync");
+        when(outbox.findByEventId("account-sync")).thenReturn(OutboxEvent.builder().id(1L).build());
         AdminAuditRecorder auditRecorder = mock(AdminAuditRecorder.class);
         TrendingCacheInvalidator invalidator = mock(TrendingCacheInvalidator.class);
         UserReadCacheInvalidator userReadCacheInvalidator = mock(UserReadCacheInvalidator.class);
         ReflectionTestUtils.setField(service, "userMapper", userMapper);
-        ReflectionTestUtils.setField(service, "stringRedisTemplate", redisTemplate);
+        ReflectionTestUtils.setField(service, "userAccessSyncProducer", producer);
+        ReflectionTestUtils.setField(service, "outboxEvents", outbox);
         ReflectionTestUtils.setField(service, "adminAuditRecorder", auditRecorder);
         ReflectionTestUtils.setField(service, "trendingCacheInvalidator", invalidator);
         ReflectionTestUtils.setField(service, "userReadCacheInvalidator", userReadCacheInvalidator);

@@ -48,6 +48,9 @@ public class SearchDTO implements Serializable {
     @Builder.Default
     private String sortType = "new";
 
+    /** Web 全局排序。缺省时保留老客户端的相关度顺序。 */
+    private String orderBy;
+
     /**
      * 当前页码（默认 1）
      *

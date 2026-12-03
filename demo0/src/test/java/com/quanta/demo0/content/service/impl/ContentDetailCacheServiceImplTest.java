@@ -9,12 +9,18 @@ import com.quanta.demo0.content.vo.ContentDetailCacheEntry;
 import com.quanta.demo0.content.vo.ContentDetailSnapshot;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -39,6 +45,8 @@ class ContentDetailCacheServiceImplTest {
     private static final Long CONTENT_ID = 42L;
     private static final String KEY = RedisConstants.CONTENT_DETAIL_KEY + CONTENT_ID;
 
+    private static final String LEASE_KEY = RedisConstants.CONTENT_DETAIL_LEASE_KEY + "{" + KEY + "}";
+
     private StringRedisTemplate redisTemplate;
     private ValueOperations<String, String> valueOperations;
     private ObjectMapper objectMapper;
@@ -50,6 +58,7 @@ class ContentDetailCacheServiceImplTest {
         redisTemplate = mock(StringRedisTemplate.class);
         valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.setIfAbsent(eq(LEASE_KEY), anyString(), any(Duration.class))).thenReturn(true);
 
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
         properties = new ReadPathCacheProperties();
@@ -64,7 +73,7 @@ class ContentDetailCacheServiceImplTest {
     @Test
     void usesL1AfterFirstLoad() {
         when(valueOperations.get(KEY)).thenReturn(null);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
         ContentDetailCacheServiceImpl cache = newCache();
         AtomicInteger loads = new AtomicInteger();
@@ -79,14 +88,14 @@ class ContentDetailCacheServiceImplTest {
             return found("wrong");
         });
 
-        assertThat(first).isSameAs(expected);
-        assertThat(second).isSameAs(expected);
+        assertThat(first.snapshot()).isEqualTo(expected.snapshot());
+        assertThat(second).isSameAs(first);
         assertThat(loads).hasValue(1);
-        verify(valueOperations).get(KEY);
+        verify(valueOperations, times(2)).get(KEY);
     }
 
     @Test
-    void readsNormalL2JsonAndBackfillsL1() throws Exception {
+    void readsLegacyL2JsonAndBackfillsL1() throws Exception {
         ContentDetailCacheEntry expected = found("from-redis");
         when(valueOperations.get(KEY)).thenReturn(json(expected));
         ContentDetailCacheServiceImpl cache = newCache();
@@ -99,23 +108,85 @@ class ContentDetailCacheServiceImplTest {
         assertThat(first).isEqualTo(expected);
         assertThat(second).isEqualTo(expected);
         verify(valueOperations).get(KEY);
-        verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any(), any(), any(), any());
+        verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void persistedFoundEntryCarriesBothExpirationTimestamps() throws Exception {
+        when(valueOperations.get(KEY)).thenReturn(null);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
+                .thenReturn(1L);
+        TestClock clock = new TestClock();
+        ArgumentCaptor<String> raw = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> ttl = ArgumentCaptor.forClass(String.class);
+
+        ContentDetailCacheEntry expected = found("database");
+        newCache(clock).getOrLoad(CONTENT_ID, () -> expected);
+
+        verify(redisTemplate).execute(
+                any(RedisScript.class), eq(List.of(KEY, LEASE_KEY)), anyString(), eq("ABSENT"), eq(""),
+                raw.capture(), ttl.capture()
+        );
+        long expiresAt = clock.millis() + TimeUnit.SECONDS.toMillis(Long.parseLong(ttl.getValue()));
+        assertThat(objectMapper.readValue(raw.getValue(), ContentDetailCacheEntry.class))
+                .isEqualTo(new ContentDetailCacheEntry(expected.state(), expected.snapshot(),
+                        expiresAt - 30_000L, expiresAt));
+    }
+
+    @Test
+    void logicalExpiryChecksRedisAgainWhileL1RemainsWarm() throws Exception {
+        TestClock clock = new TestClock();
+        ContentDetailCacheEntry old = found("old");
+        ContentDetailCacheEntry timed = new ContentDetailCacheEntry(old.state(), old.snapshot(),
+                clock.millis() + 1_000, clock.millis() + 5_000);
+        when(valueOperations.get(KEY)).thenReturn(json(timed));
+        ContentDetailCacheServiceImpl cache = newCache(clock);
+        ContentDetailCacheEntry deleted = new ContentDetailCacheEntry(ContentDetailState.DELETED, null);
+
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> deleted)).isEqualTo(timed);
+        when(valueOperations.get(KEY)).thenReturn("__INVALIDATED__:deleted");
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> deleted)).isEqualTo(timed);
+        verify(valueOperations).get(KEY);
+
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> deleted)).isEqualTo(deleted);
+        verify(valueOperations, times(3)).get(KEY);
+    }
+
+    @Test
+    void disabledLogicalRefreshStillHonorsPhysicalExpiry() throws Exception {
+        properties.getContentDetail().setRefreshAheadSeconds(0L);
+        TestClock clock = new TestClock();
+        ContentDetailCacheEntry old = found("old");
+        ContentDetailCacheEntry timed = new ContentDetailCacheEntry(old.state(), old.snapshot(),
+                clock.millis(), clock.millis() + 1_000);
+        when(valueOperations.get(KEY)).thenReturn(json(timed));
+        ContentDetailCacheServiceImpl cache = newCache(clock);
+        ContentDetailCacheEntry latest = found("latest");
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> latest)).isEqualTo(timed);
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> latest)).isEqualTo(timed);
+        verify(valueOperations).get(KEY);
+        verify(valueOperations, never()).setIfAbsent(eq(LEASE_KEY), anyString(), any(Duration.class));
+
+        clock.advance(Duration.ofSeconds(1));
+        when(valueOperations.get(KEY)).thenReturn(null);
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> latest)).isSameAs(latest);
     }
 
     @Test
     void loadsFromSourceOnDoubleMissAndWritesJitteredNormalTtl() {
         when(valueOperations.get(KEY)).thenReturn(null);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
         ContentDetailCacheServiceImpl cache = newCache();
         ContentDetailCacheEntry expected = found("database");
 
         ContentDetailCacheEntry actual = cache.getOrLoad(CONTENT_ID, () -> expected);
 
-        assertThat(actual).isSameAs(expected);
+        assertThat(actual.snapshot()).isEqualTo(expected.snapshot());
         verify(redisTemplate).execute(
                 any(RedisScript.class),
-                eq(List.of(KEY)),
+                eq(List.of(KEY, LEASE_KEY)), anyString(),
                 eq("ABSENT"),
                 eq(""),
                 any(String.class),
@@ -129,7 +200,7 @@ class ContentDetailCacheServiceImplTest {
     @Test
     void writesNegativeEntryWithShortNegativeTtl() {
         when(valueOperations.get(KEY)).thenReturn(null);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
         ContentDetailCacheServiceImpl cache = newCache();
         ContentDetailCacheEntry expected = new ContentDetailCacheEntry(ContentDetailState.NOT_FOUND, null);
@@ -139,10 +210,10 @@ class ContentDetailCacheServiceImplTest {
         assertThat(actual).isSameAs(expected);
         verify(redisTemplate).execute(
                 any(RedisScript.class),
-                eq(List.of(KEY)),
+                eq(List.of(KEY, LEASE_KEY)), anyString(),
                 eq("ABSENT"),
                 eq(""),
-                any(String.class),
+                eq(jsonUnchecked(expected)),
                 eq("60")
         );
     }
@@ -150,17 +221,17 @@ class ContentDetailCacheServiceImplTest {
     @Test
     void replacesMalformedJsonUsingObservedValueAndConditionalWrite() {
         when(valueOperations.get(KEY)).thenReturn("{bad-json");
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
         ContentDetailCacheServiceImpl cache = newCache();
         ContentDetailCacheEntry expected = found("database");
 
         ContentDetailCacheEntry actual = cache.getOrLoad(CONTENT_ID, () -> expected);
 
-        assertThat(actual).isSameAs(expected);
+        assertThat(actual.snapshot()).isEqualTo(expected.snapshot());
         verify(redisTemplate).execute(
                 any(RedisScript.class),
-                eq(List.of(KEY)),
+                eq(List.of(KEY, LEASE_KEY)), anyString(),
                 eq("MATCH"),
                 eq("{bad-json"),
                 any(String.class),
@@ -188,13 +259,13 @@ class ContentDetailCacheServiceImplTest {
         assertThat(actual).isSameAs(expected);
         assertThat(second).isSameAs(expected);
         assertThat(loads).hasValue(1);
-        verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any(), any(), any(), any());
+        verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any());
     }
 
     @Test
     void keepsLoadedValueWhenRedisConditionalWriteFails() {
         when(valueOperations.get(KEY)).thenReturn(null);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenThrow(new RedisConnectionFailureException("redis unavailable"));
         ContentDetailCacheServiceImpl cache = newCache();
         ContentDetailCacheEntry expected = found("database");
@@ -202,6 +273,29 @@ class ContentDetailCacheServiceImplTest {
         ContentDetailCacheEntry actual = cache.getOrLoad(CONTENT_ID, () -> expected);
 
         assertThat(actual).isSameAs(expected);
+    }
+
+    @Test
+    void failedCommitAfterRemoteInvalidationDoesNotCacheTheOldLoadLocally() {
+        AtomicReference<String> redisValue = new AtomicReference<>();
+        when(valueOperations.get(KEY)).thenAnswer(invocation -> redisValue.get());
+        doAnswer(invocation -> {
+            redisValue.set(invocation.getArgument(1));
+            return null;
+        }).when(valueOperations).set(eq(KEY), anyString(), anyLong(), eq(TimeUnit.SECONDS));
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
+                .thenThrow(new RedisConnectionFailureException("commit reply unavailable"))
+                .thenReturn(1L);
+        ContentDetailCacheServiceImpl cache = newCache();
+        ContentDetailCacheEntry old = found("old");
+        ContentDetailCacheEntry deleted = new ContentDetailCacheEntry(ContentDetailState.NOT_FOUND, null);
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> {
+            newCache().evict(CONTENT_ID);
+            return old;
+        })).isSameAs(old);
+        assertThat(redisValue.get()).startsWith("__INVALIDATED__:");
+
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> deleted)).isEqualTo(deleted);
     }
 
     @Test
@@ -219,18 +313,18 @@ class ContentDetailCacheServiceImplTest {
                 eq(TimeUnit.SECONDS)
         );
         when(valueOperations.get(KEY)).thenReturn(null);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
         ContentDetailCacheEntry fresh = found("new");
-        assertThat(cache.getOrLoad(CONTENT_ID, () -> fresh)).isSameAs(fresh);
-        verify(valueOperations, times(2)).get(KEY);
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> fresh).snapshot()).isEqualTo(fresh.snapshot());
+        verify(valueOperations, times(3)).get(KEY);
     }
 
     @Test
     void recognizesTombstoneAndUsesCompareAndSetInsteadOfBlindSet() {
         String tombstone = "__INVALIDATED__:before-load";
         when(valueOperations.get(KEY)).thenReturn(tombstone);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(0L);
         ContentDetailCacheServiceImpl cache = newCache();
         ContentDetailCacheEntry expected = found("fresh");
@@ -240,7 +334,7 @@ class ContentDetailCacheServiceImplTest {
         assertThat(actual).isSameAs(expected);
         verify(redisTemplate).execute(
                 any(RedisScript.class),
-                eq(List.of(KEY)),
+                eq(List.of(KEY, LEASE_KEY)), anyString(),
                 eq("MATCH"),
                 eq(tombstone),
                 any(String.class),
@@ -250,24 +344,27 @@ class ContentDetailCacheServiceImplTest {
     }
 
     @Test
-    void allowsFreshValueToReplaceUnchangedTombstone() {
+    void allowsFreshValueToReplaceUnchangedTombstone() throws Exception {
         String tombstone = "__INVALIDATED__:same";
         ContentDetailCacheEntry expected = found("fresh");
         when(valueOperations.get(KEY)).thenReturn(tombstone);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
         ContentDetailCacheServiceImpl cache = newCache();
 
-        cache.getOrLoad(CONTENT_ID, () -> expected);
+        ContentDetailCacheEntry actual = cache.getOrLoad(CONTENT_ID, () -> expected);
+        ArgumentCaptor<String> raw = ArgumentCaptor.forClass(String.class);
 
         verify(redisTemplate).execute(
                 any(RedisScript.class),
-                eq(List.of(KEY)),
+                eq(List.of(KEY, LEASE_KEY)), anyString(),
                 eq("MATCH"),
                 eq(tombstone),
-                eq(jsonUnchecked(expected)),
+                raw.capture(),
                 any(String.class)
         );
+        assertThat(actual.snapshot()).isEqualTo(expected.snapshot());
+        assertThat(objectMapper.readValue(raw.getValue(), ContentDetailCacheEntry.class)).isEqualTo(actual);
     }
 
     @Test
@@ -280,7 +377,7 @@ class ContentDetailCacheServiceImplTest {
             redisValue.set((String) invocation.getArgument(1));
             return null;
         }).when(valueOperations).set(eq(KEY), anyString(), anyLong(), eq(TimeUnit.SECONDS));
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> 0L);
         ContentDetailCacheServiceImpl cache = newCache();
         AtomicReference<ContentDetailCacheEntry> result = new AtomicReference<>();
@@ -313,7 +410,7 @@ class ContentDetailCacheServiceImplTest {
             redisValue.set((String) invocation.getArgument(1));
             return null;
         }).when(valueOperations).set(eq(KEY), anyString(), anyLong(), eq(TimeUnit.SECONDS));
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> 0L);
         ContentDetailCacheServiceImpl cache = newCache();
         Thread loaderThread = new Thread(() -> cache.getOrLoad(CONTENT_ID, () -> {
@@ -334,6 +431,10 @@ class ContentDetailCacheServiceImplTest {
 
     private ContentDetailCacheServiceImpl newCache() {
         return new ContentDetailCacheServiceImpl(redisTemplate, objectMapper, properties);
+    }
+
+    private ContentDetailCacheServiceImpl newCache(Clock clock) {
+        return new ContentDetailCacheServiceImpl(redisTemplate, objectMapper, properties, clock);
     }
 
     private ContentDetailCacheEntry found(String title) {
@@ -375,6 +476,29 @@ class ContentDetailCacheServiceImplTest {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new AssertionError(exception);
+        }
+    }
+
+    private static final class TestClock extends Clock {
+        private Instant instant = Instant.parse("2026-11-15T00:00:00Z");
+
+        void advance(Duration elapsed) {
+            instant = instant.plus(elapsed);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return Clock.fixed(instant, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
         }
     }
 }

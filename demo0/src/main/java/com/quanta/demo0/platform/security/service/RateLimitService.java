@@ -14,4 +14,28 @@ public interface RateLimitService {
             int windowSeconds,//窗口时间（秒），指的是每个窗口的时间间隔
             boolean failClosed//是否拒绝失败请求
     );
+
+    /**
+     * 以用户、可选 IP 和可选场景共享额度执行一次原子限流判断。
+     *
+     * @param scene 场景名
+     * @param subject 用户主体
+     * @param clientIp 客户端 IP；IP 额度关闭时允许为空
+     * @param userLimit 用户额度
+     * @param ipLimit IP 共享额度，-1 表示关闭
+     * @param sceneLimit 场景共享额度，-1 表示关闭
+     * @param windowSeconds 固定窗口秒数
+     * @param failClosed Redis 故障时是否拒绝
+     * @return 多维度限流决策
+     */
+    RateLimitDecision checkMultiDimension(
+            String scene,
+            String subject,
+            String clientIp,
+            int userLimit,
+            int ipLimit,
+            int sceneLimit,
+            int windowSeconds,
+            boolean failClosed
+    );
 }

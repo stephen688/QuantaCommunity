@@ -23,7 +23,7 @@ public interface ContentDetailCacheService {
      * 由调用方把负状态翻译成业务异常；loader 抛出的异常原样透传（不吞业务异常），
      * 缓存故障时自动降级为直查 DB。
      * @param contentId 内容 ID
-     * @param loader    缞源逻辑（组装快照还是判定负状态）
+     * @param loader    公共快照或负状态的加载逻辑，可在后台线程执行，不能依赖请求上下文
      * @return 内容详情缓存条目
      */
     ContentDetailCacheEntry getOrLoad(Long contentId, Supplier<ContentDetailCacheEntry> loader);

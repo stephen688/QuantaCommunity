@@ -27,6 +27,13 @@ public interface QuestionMapper {
 
     List<QuestionAnswer> selectAnswersByQuestionId(Long questionId);
 
+    /** 读取包含软删记录的 Bot 回答总数，供新帖现场探测。 */
+    long countBotAnswersByQuestionId(@Param("questionId") Long questionId, @Param("botUserId") Long botUserId);
+
+    /** 在主帖已加锁的事务内统计历史回答，避免读取早于主帖锁的事务快照。 */
+    long countBotAnswersByQuestionIdForUpdate(
+            @Param("questionId") Long questionId, @Param("botUserId") Long botUserId);
+
 
     @Update("UPDATE tb_question_answer SET is_accepted = 0, update_time = NOW() WHERE question_id = #{questionId} AND is_accepted = 1")
     void clearAcceptedAnswer(Long questionId);

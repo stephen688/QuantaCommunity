@@ -75,7 +75,7 @@ class OutboxEventServiceUserBehaviorTest {
 
     @Test
     void 指定稳定eventId_原样透传到消息与Outbox() {
-        when(outboxEventMapper.insert(any(OutboxEvent.class))).thenReturn(1);
+        when(outboxEventMapper.insertIfAbsent(any(OutboxEvent.class))).thenReturn(1);
 
         // 浏览对账任务的稳定 ID：同一 browse_history 行重复转发必须映射同一 eventId
         String stableEventId = "user.behavior.browse:123";
@@ -83,11 +83,31 @@ class OutboxEventServiceUserBehaviorTest {
 
         assertEquals(stableEventId, returnedEventId);
         ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
-        verify(outboxEventMapper).insert(captor.capture());
+        verify(outboxEventMapper).insertIfAbsent(captor.capture());
+        verify(outboxEventMapper, never()).insert(any(OutboxEvent.class));
         OutboxEvent event = captor.getValue();
 
         assertEquals(stableEventId, event.getEventId());
         assertTrue(event.getPayload().contains("\"eventId\":\"" + stableEventId + "\""));
+    }
+
+    @Test
+    void 稳定事件已存在_返回原ID不报错() {
+        when(outboxEventMapper.insertIfAbsent(any(OutboxEvent.class))).thenReturn(0);
+
+        assertEquals("user.behavior.browse:71",
+                service.createUserBehaviorEvent(3L, 10L, "VIEW", "user.behavior.browse:71"));
+        verify(outboxEventMapper).insertIfAbsent(any(OutboxEvent.class));
+        verify(outboxEventMapper, never()).insert(any(OutboxEvent.class));
+    }
+
+    @Test
+    void 稳定事件数据库故障_仍向调用方抛出() {
+        when(outboxEventMapper.insertIfAbsent(any(OutboxEvent.class)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("database unavailable"));
+
+        assertThrows(org.springframework.dao.DataAccessResourceFailureException.class,
+                () -> service.createUserBehaviorEvent(3L, 10L, "VIEW", "user.behavior.browse:71"));
     }
 
     @Test

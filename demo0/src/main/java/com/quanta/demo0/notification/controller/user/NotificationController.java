@@ -1,6 +1,7 @@
 package com.quanta.demo0.notification.controller.user;
 import com.quanta.demo0.platform.common.result.Result;
 import com.quanta.demo0.notification.service.NotificationService;
+import com.quanta.demo0.notification.vo.NotificationUnreadCountsVO;
 import com.quanta.demo0.notification.vo.NotificationVO;
 import com.quanta.demo0.platform.common.result.PageVO;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
  * 通知的"产生"不在这里——那走 MQ 消费链路（NotificationConsumer），
  * 前端到本控制器只能拉取和确认，两侧通过 tb_notification 解耦。
  *
- * 【越权防线收在服务层】四个接口都不接 userId 参数（登录人由
+ * 【越权防线收在服务层】所有接口都不接 userId 参数（登录人由
  * BaseContext 提供），且全部 @PreAuthorize("isAuthenticated()") 挡住匿名请求。
  */
 @RestController
@@ -36,12 +37,12 @@ public class NotificationController {
     @GetMapping("/list")
     public Result<PageVO<NotificationVO>> listNotifications(
             @RequestParam(defaultValue = "1") Integer page,
-            @RequestParam(defaultValue = "10") Integer pageSize) {
+            @RequestParam(defaultValue = "10") Integer pageSize,
+            @RequestParam(required = false) String category) {
 
-        log.info("分页查询通知列表: page={}, pageSize={}", page, pageSize);
+        log.info("分页查询通知列表: page={}, pageSize={}, category={}", page, pageSize, category);
 
-        // 调用 Service 层方法（下一步创建）
-        PageVO<NotificationVO> pageVO = notificationService.pageNotifications(page, pageSize);
+        PageVO<NotificationVO> pageVO = notificationService.pageNotifications(page, pageSize, category);
 
         return Result.success(pageVO);
     }
@@ -64,6 +65,18 @@ public class NotificationController {
         Integer unreadCount = notificationService.getUnreadCount();
 
         return Result.success(unreadCount);
+    }
+
+    /**
+     * 查询当前用户按类型拆分的未读通知数量。
+     *
+     * @return like、follow、comment、audit、other 五类未读数
+     */
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/unreadCounts")
+    public Result<NotificationUnreadCountsVO> getUnreadCounts() {
+        log.info("查询分类未读通知数量");
+        return Result.success(notificationService.getUnreadCounts());
     }
 
 

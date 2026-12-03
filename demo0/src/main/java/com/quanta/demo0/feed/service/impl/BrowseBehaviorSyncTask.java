@@ -19,7 +19,7 @@ import java.util.UUID;
  * 职责：定时扫描 browse_history 增量（watermark），把每对 (userId, contentId) 的
  * 首看行转发为 VIEW 行为事件，经 MQ 走画像消费者统一累加——削峰 + Inbox 幂等双保险。
  * 边界：浏览不发实时事件（D3）；eventId 用稳定格式 user.behavior.browse:{id}，
- * watermark 未推进导致的重复转发被 Inbox 幂等挡住；
+ * watermark 未推进重扫时由 Outbox 幂等登记，MQ 重复投递再由 Inbox 防重；
  * watermark 与锁 key 均在 user:profile-* 命名空间（D12），严禁写进 user:profile: 前缀。
  */
 @Slf4j
@@ -36,7 +36,7 @@ public class BrowseBehaviorSyncTask {
     /** 任务锁 TTL（秒）：覆盖单轮执行时长，持有者异常退出时兜底过期 */
     private static final long LOCK_TTL_SECONDS = 600L;
 
-    /** 浏览对账事件 ID 前缀：稳定格式保证同一行重复转发被 Inbox 幂等消化 */
+    /** 浏览对账事件 ID 前缀：稳定格式支持 Outbox 登记与 Inbox 消费两层防重 */
     private static final String BROWSE_EVENT_ID_PREFIX = "user.behavior.browse:";
 
     /** 实例标识：写入锁 value，排查当前持有任务的实例 */
@@ -80,7 +80,7 @@ public class BrowseBehaviorSyncTask {
 
             long batchMaxId = watermarkId;
             for (BrowseHistorySnapshotVO row : batch) {
-                // 稳定 eventId：watermark 未推进重扫时，同一行重复转发被 Inbox 幂等挡住
+                // 稳定 eventId：watermark 未推进重扫时，Outbox 保留已有事件及发送状态
                 feedEventProducer.createUserBehaviorEvent(
                         row.getUserId(),
                         row.getContentId(),
@@ -89,7 +89,7 @@ public class BrowseBehaviorSyncTask {
                 batchMaxId = Math.max(batchMaxId, row.getId());
             }
 
-            // 全批发送成功后推进 watermark；中途异常不推进，下轮重扫重叠区间
+            // 全批 Outbox 登记成功后推进 watermark；中途异常不推进，下轮重扫重叠区间
             stringRedisTemplate.opsForValue().set(
                     RedisConstants.USER_PROFILE_SYNC_WATERMARK_KEY,
                     String.valueOf(batchMaxId));

@@ -201,8 +201,16 @@
     </select>
 
     <delete id="deleteSuccessBefore">
-        DELETE FROM tb_inbox_event
-        WHERE status = 'SUCCESS'
-          AND processed_time &lt; #{before}
+        DELETE inbox FROM tb_inbox_event inbox
+        LEFT JOIN tb_outbox_event source
+          ON inbox.event_type = 'USER_ACCESS_SYNC_REQUESTED' AND source.id = inbox.outbox_event_id
+        LEFT JOIN tb_outbox_event newer
+          ON newer.aggregate_type = source.aggregate_type
+         AND newer.aggregate_id = source.aggregate_id
+         AND newer.event_type = source.event_type
+         AND newer.id &gt; source.id
+        WHERE inbox.status = 'SUCCESS'
+          AND inbox.processed_time &lt; #{before}
+          AND (source.id IS NULL OR newer.id IS NOT NULL)
     </delete>
 </mapper>

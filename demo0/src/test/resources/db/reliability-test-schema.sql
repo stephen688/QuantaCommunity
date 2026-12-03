@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS tb_content (
     update_time DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS tb_content_image (
+    image_id BIGINT NOT NULL PRIMARY KEY AUTO_INCREMENT,
+    content_id BIGINT NOT NULL,
+    image_url VARCHAR(1000) NOT NULL,
+    sort INT NOT NULL DEFAULT 0,
+    create_time DATETIME(3) DEFAULT NULL,
+    KEY idx_content_image_content (content_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS tb_question_answer (
     answer_id BIGINT NOT NULL PRIMARY KEY,
     question_id BIGINT NOT NULL,

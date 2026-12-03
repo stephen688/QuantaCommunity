@@ -26,6 +26,24 @@ import java.util.List;
 @RequiredArgsConstructor
 public class OutboxEventServiceImpl implements OutboxEventService {
 
+    /** {@inheritDoc} */
+    @Override
+    public OutboxEvent findByEventId(String eventId) {
+        return outboxEventMapper.selectByEventId(eventId);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public OutboxEvent findLatestUserAccessSync(Long userId) {
+        return outboxEventMapper.selectLatestUserAccessSync(userId);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Long findLatestUserBanId(Long userId) {
+        return outboxEventMapper.selectLatestUserBanId(userId);
+    }
+
     private final OutboxEventMapper outboxEventMapper;
     private final OutboxDispatchProperties outboxDispatchProperties;
 

@@ -8,6 +8,7 @@ import com.quanta.demo0.platform.common.result.PageResult;
 import com.quanta.demo0.platform.common.result.Result;
 import com.quanta.demo0.user.service.AdminUserService;
 import com.quanta.demo0.user.vo.AdminUserDetailVO;
+import com.quanta.demo0.user.vo.UserAccessSyncVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -81,7 +82,7 @@ public class AdminUserController {
      * 接口说明：
      * - 路径：POST /admin/user/ban
      * - 权限：仅管理员可访问
-     * - 封禁后用户无法登录，已登录的会被强制下线（清理 Redis token）
+     * - 提交后异步撤销登录态，通过返回的事件查询同步进度
      *
      * 请求体（JSON）：
      * - userId：用户 ID
@@ -99,10 +100,9 @@ public class AdminUserController {
     )
     @PreAuthorize("hasAuthority('" + PermissionConstants.USER_BAN + "')")
     @PostMapping("/ban/{userId}")
-    public Result ban(@PathVariable Long userId) {
+    public Result<UserAccessSyncVO> ban(@PathVariable Long userId) {
         log.info("管理端封禁用户，userId={}", userId);
-        adminUserService.banUser(userId);
-        return Result.success();
+        return Result.success(adminUserService.banUser(userId));
     }
 
 
@@ -111,7 +111,7 @@ public class AdminUserController {
      * 接口说明：
      * - 路径：POST /admin/user/unban/{userId}
      * - 权限：仅管理员可访问
-     * - 解封后用户可以正常登录
+     * - Redis 同步完成后用户可以重新登录
      * 路径参数：
      * - userId：用户 ID
      * 示例请求：
@@ -124,9 +124,15 @@ public class AdminUserController {
     )
     @PreAuthorize("hasAuthority('" + PermissionConstants.USER_BAN + "')")
     @PostMapping("/unban/{userId}")
-    public Result unban(@PathVariable Long userId) {
+    public Result<UserAccessSyncVO> unban(@PathVariable Long userId) {
         log.info("管理端解封用户，userId={}", userId);
-        adminUserService.unbanUser(userId);
-        return Result.success();
+        return Result.success(adminUserService.unbanUser(userId));
+    }
+
+    /** 查询该用户最新封禁或解封操作的同步结果。 */
+    @PreAuthorize("hasAuthority('" + PermissionConstants.USER_BAN + "')")
+    @GetMapping("/{userId}/access-sync")
+    public Result<UserAccessSyncVO> getAccessSync(@PathVariable Long userId) {
+        return Result.success(adminUserService.getAccessSync(userId));
     }
 }

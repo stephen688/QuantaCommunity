@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -389,16 +390,22 @@ public class CommentAuditServiceImpl implements CommentAuditService {
 
         if (comment.getReplyCommentId() != null && comment.getReplyUserId() != null) {
             if (!comment.getReplyUserId().equals(actorUserId)) {
+                Map<String, Object> payload = new HashMap<>(Map.of(
+                        "contentId", content.getContentId(),
+                        "commentId", commentId,
+                        "replyCommentId", comment.getReplyCommentId()));
+                if (comment.getAnswerId() != null) {
+                    payload.put("answerId", comment.getAnswerId());
+                }
+                if (comment.getParentId() != null) {
+                    payload.put("parentId", comment.getParentId());
+                }
                 NotificationEventMessage replyNotification = NotificationEventMessage.builder()
                         .recipientUserId(comment.getReplyUserId())
                         .actorUserId(actorUserId)
                         .type(NotificationType.COMMENT_REPLY.getCode())
                         .content("回复了你的评论")
-                        .payload(Map.of(
-                                "contentId", content.getContentId(),
-                                "commentId", commentId,
-                                "replyCommentId", comment.getReplyCommentId()
-                        ))
+                        .payload(payload)
                         .build();
                 notificationEventProducer.createNotificationEvent(replyNotification, ModerationTargetType.COMMENT.name(), commentId);
             }

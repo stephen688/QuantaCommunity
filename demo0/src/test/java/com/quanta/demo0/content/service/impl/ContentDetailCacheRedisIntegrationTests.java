@@ -24,17 +24,24 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 详情缓存 Redis 真栈验收：验证 Caffeine/L2 分层、负结果、墓碑和条件回填边界。
@@ -55,6 +62,7 @@ class ContentDetailCacheRedisIntegrationTests {
     private StringRedisTemplate redisTemplate;
     private ObjectMapper objectMapper;
     private ReadPathCacheProperties properties;
+    private final List<ContentDetailCacheServiceImpl> caches = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -75,6 +83,7 @@ class ContentDetailCacheRedisIntegrationTests {
 
     @AfterEach
     void tearDown() {
+        caches.forEach(ContentDetailCacheServiceImpl::stopRefresh);
         if (redisTemplate != null) {
             deleteDetailKeys(redisTemplate);
         }
@@ -84,16 +93,240 @@ class ContentDetailCacheRedisIntegrationTests {
     }
 
     @Test
+    void twoInstancesRecoverAnExpiredKeyWithOneSourceLoad() throws Exception {
+        ContentDetailCacheServiceImpl first = newCache();
+        ContentDetailCacheServiceImpl second = newCache();
+        redisTemplate.opsForValue().set(key(CONTENT_ID), objectMapper.writeValueAsString(found("old")),
+                Duration.ofMillis(25));
+        awaitKeyMissing(key(CONTENT_ID));
+
+        CountDownLatch loaderStarted = new CountDownLatch(1);
+        CountDownLatch releaseLoader = new CountDownLatch(1);
+        AtomicInteger loads = new AtomicInteger();
+        var requests = Executors.newFixedThreadPool(2);
+        try {
+            var leader = requests.submit(() -> timedRead(first, () -> {
+                loads.incrementAndGet();
+                loaderStarted.countDown();
+                await(releaseLoader, "winning loader was not released");
+                return found("rebuilt");
+            }));
+            assertThat(loaderStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            CountDownLatch requestStarted = new CountDownLatch(1);
+            var follower = requests.submit(() -> {
+                requestStarted.countDown();
+                return timedRead(second, () -> {
+                    loads.incrementAndGet();
+                    return found("duplicate");
+                });
+            });
+            assertThat(requestStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            TimeUnit.MILLISECONDS.sleep(35);
+            releaseLoader.countDown();
+
+            assertRequests("physical-expiry", leader.get(2, TimeUnit.SECONDS), follower.get(2, TimeUnit.SECONDS),
+                    "rebuilt", loads);
+            assertThat(loads).hasValue(1);
+        } finally {
+            releaseLoader.countDown();
+            requests.shutdownNow();
+        }
+    }
+
+    @Test
+    void twoInstancesServeTheOldSnapshotWhileOneBackgroundLoaderIsBlocked() throws Exception {
+        AtomicLong now = new AtomicLong(System.currentTimeMillis());
+        Clock clock = mock(Clock.class);
+        when(clock.millis()).thenAnswer(invocation -> now.get());
+        ContentDetailCacheEntry old = seedSnapshot(now.get() + 1_000);
+        var first = newCache(clock);
+        var second = newCache(clock);
+        Supplier<ContentDetailCacheEntry> unexpectedLoad = () -> {
+            throw new AssertionError("fresh Redis entry must warm L1 without loading");
+        };
+        assertThat(first.getOrLoad(CONTENT_ID, unexpectedLoad)).isEqualTo(old);
+        assertThat(second.getOrLoad(CONTENT_ID, unexpectedLoad)).isEqualTo(old);
+        now.set(old.refreshAtEpochMillis());
+
+        CountDownLatch loaderStarted = new CountDownLatch(1);
+        CountDownLatch releaseLoader = new CountDownLatch(1);
+        AtomicInteger loads = new AtomicInteger();
+        Supplier<ContentDetailCacheEntry> loader = () -> {
+            loads.incrementAndGet();
+            loaderStarted.countDown();
+            await(releaseLoader, "background rebuild was not released");
+            return found("rebuilt");
+        };
+        var requests = Executors.newFixedThreadPool(2);
+        try {
+            var leader = requests.submit(() -> timedRead(first, loader));
+            assertThat(loaderStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            var follower = requests.submit(() -> timedRead(second, loader));
+            assertRequests("logical-expiry", leader.get(2, TimeUnit.SECONDS), follower.get(2, TimeUnit.SECONDS),
+                    old.snapshot().title(), loads);
+            assertThat(redisTemplate.opsForValue().get(key(CONTENT_ID))).isEqualTo(objectMapper.writeValueAsString(old));
+        } finally {
+            releaseLoader.countDown();
+            requests.shutdownNow();
+        }
+        awaitKeyMissing(leaseKey());
+        assertThat(first.getOrLoad(CONTENT_ID, () -> found("unexpected")).snapshot().title()).isEqualTo("rebuilt");
+        assertThat(loads).hasValue(1);
+    }
+
+    @Test
+    void invalidationDuringBackgroundRefreshPreservesTheTombstone() throws Exception {
+        ContentDetailCacheEntry old = seedStaleSnapshot();
+        var cache = newCache();
+        CountDownLatch loaderStarted = new CountDownLatch(1);
+        CountDownLatch releaseLoader = new CountDownLatch(1);
+        String tombstone;
+        try {
+            assertThat(cache.getOrLoad(CONTENT_ID, () -> {
+                loaderStarted.countDown();
+                await(releaseLoader, "background loader was not released");
+                return found("late-old-value");
+            })).isEqualTo(old);
+            assertThat(loaderStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            newCache().evict(CONTENT_ID);
+            tombstone = redisTemplate.opsForValue().get(key(CONTENT_ID));
+        } finally {
+            releaseLoader.countDown();
+        }
+        awaitKeyMissing(leaseKey());
+        assertThat(tombstone).startsWith(TOMBSTONE_PREFIX);
+        assertThat(redisTemplate.opsForValue().get(key(CONTENT_ID))).isEqualTo(tombstone);
+        ContentDetailCacheEntry deleted = new ContentDetailCacheEntry(ContentDetailState.DELETED, null);
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> deleted)).isEqualTo(deleted);
+    }
+
+    @Test
+    void expiredLeaseOwnerCannotCommitOrReleaseTheReplacementLease() throws Exception {
+        var oldCache = newCache();
+        var newCache = newCache();
+        CountDownLatch oldLoaderStarted = new CountDownLatch(1);
+        CountDownLatch newLoaderStarted = new CountDownLatch(1);
+        CountDownLatch releaseOldLoader = new CountDownLatch(1);
+        CountDownLatch releaseNewLoader = new CountDownLatch(1);
+        var requests = Executors.newFixedThreadPool(2);
+        try {
+            var oldOwner = requests.submit(() -> oldCache.getOrLoad(CONTENT_ID, () -> {
+                oldLoaderStarted.countDown();
+                await(releaseOldLoader, "old lease holder was not released");
+                return found("late-old-value");
+            }));
+            assertThat(oldLoaderStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            String oldToken = redisTemplate.opsForValue().get(leaseKey());
+            assertThat(redisTemplate.expire(leaseKey(), Duration.ofMillis(1))).isTrue();
+            awaitKeyMissing(leaseKey());
+            var newOwner = requests.submit(() -> newCache.getOrLoad(CONTENT_ID, () -> {
+                newLoaderStarted.countDown();
+                await(releaseNewLoader, "new lease holder was not released");
+                return found("new-value");
+            }));
+            assertThat(newLoaderStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            String newToken = redisTemplate.opsForValue().get(leaseKey());
+            assertThat(newToken).isNotNull().isNotEqualTo(oldToken);
+
+            releaseOldLoader.countDown();
+            assertThat(oldOwner.get(2, TimeUnit.SECONDS).snapshot().title()).isEqualTo("late-old-value");
+            assertThat(redisTemplate.opsForValue().get(leaseKey())).isEqualTo(newToken);
+            assertThat(redisTemplate.hasKey(key(CONTENT_ID))).isFalse();
+            releaseNewLoader.countDown();
+            assertThat(newOwner.get(2, TimeUnit.SECONDS).snapshot().title()).isEqualTo("new-value");
+            assertThat(oldCache.getOrLoad(CONTENT_ID, () -> found("unexpected")).snapshot().title()).isEqualTo("new-value");
+        } finally {
+            releaseOldLoader.countDown();
+            releaseNewLoader.countDown();
+            requests.shutdownNow();
+        }
+    }
+
+    @Test
+    void timedOutInstanceKeepsItsOwnResultInL1Only() {
+        properties.getContentDetail().setRebuildWaitMillis(35L);
+        redisTemplate.opsForValue().set(leaseKey(), "other-holder", Duration.ofSeconds(5));
+        var cache = newCache();
+        AtomicInteger loads = new AtomicInteger();
+        ContentDetailCacheEntry fallback = found("local-only");
+
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> {
+            loads.incrementAndGet();
+            return fallback;
+        })).isEqualTo(fallback);
+        assertThat(cache.getOrLoad(CONTENT_ID, () -> found("unexpected"))).isEqualTo(fallback);
+        assertThat(loads).hasValue(1);
+        assertThat(redisTemplate.hasKey(key(CONTENT_ID))).isFalse();
+        assertThat(redisTemplate.opsForValue().get(leaseKey())).isEqualTo("other-holder");
+    }
+
+    @Test
+    void saturatedRefreshExecutorReleasesRejectedLeaseAndPreservesOriginalTtl() throws Exception {
+        ContentDetailCacheEntry old = seedStaleSnapshot();
+        long beforeTtl = redisTemplate.getExpire(key(CONTENT_ID), TimeUnit.MILLISECONDS);
+        long firstBusyId = CONTENT_ID + 1;
+        long secondBusyId = CONTENT_ID + 2;
+        long past = System.currentTimeMillis() - 1;
+        ContentDetailCacheEntry firstBusy = seedSnapshot(firstBusyId, past);
+        ContentDetailCacheEntry secondBusy = seedSnapshot(secondBusyId, past);
+        var cache = newCache();
+        CountDownLatch bothWorkersStarted = new CountDownLatch(2);
+        CountDownLatch releaseWorkers = new CountDownLatch(1);
+        try {
+            assertThat(cache.getOrLoad(firstBusyId, () -> {
+                bothWorkersStarted.countDown();
+                await(releaseWorkers, "first worker was not released");
+                return found(firstBusyId, "rebuilt");
+            })).isEqualTo(firstBusy);
+            assertThat(cache.getOrLoad(secondBusyId, () -> {
+                bothWorkersStarted.countDown();
+                await(releaseWorkers, "second worker was not released");
+                return found(secondBusyId, "rebuilt");
+            })).isEqualTo(secondBusy);
+            assertThat(bothWorkersStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            AtomicInteger rejectedLoads = new AtomicInteger();
+            assertThat(cache.getOrLoad(CONTENT_ID, () -> {
+                rejectedLoads.incrementAndGet();
+                return found("unexpected");
+            })).isEqualTo(old);
+            assertThat(redisTemplate.hasKey(leaseKey())).isFalse();
+            assertThat(redisTemplate.opsForValue().get(key(CONTENT_ID))).isEqualTo(objectMapper.writeValueAsString(old));
+            assertThat(redisTemplate.getExpire(key(CONTENT_ID), TimeUnit.MILLISECONDS))
+                    .isPositive().isLessThanOrEqualTo(beforeTtl);
+            assertThat(rejectedLoads).hasValue(0);
+        } finally {
+            releaseWorkers.countDown();
+        }
+        awaitKeyMissing(leaseKey(firstBusyId));
+        awaitKeyMissing(leaseKey(secondBusyId));
+    }
+
+    @Test
+    void failedRefreshReleasesLeaseAndPreservesOriginalTtl() throws Exception {
+        ContentDetailCacheEntry old = seedStaleSnapshot();
+        long beforeTtl = redisTemplate.getExpire(key(CONTENT_ID), TimeUnit.MILLISECONDS);
+        CountDownLatch loaderStarted = new CountDownLatch(1);
+        assertThat(newCache().getOrLoad(CONTENT_ID, () -> {
+            loaderStarted.countDown();
+            throw new IllegalStateException("controlled source failure");
+        })).isEqualTo(old);
+        assertThat(loaderStarted.await(2, TimeUnit.SECONDS)).isTrue();
+        awaitKeyMissing(leaseKey());
+        assertThat(redisTemplate.opsForValue().get(key(CONTENT_ID))).isEqualTo(objectMapper.writeValueAsString(old));
+        assertThat(redisTemplate.getExpire(key(CONTENT_ID), TimeUnit.MILLISECONDS)).isPositive().isLessThanOrEqualTo(beforeTtl);
+    }
+
+    @Test
     void foundEntryRoundTripsThroughRedisAndUsesNormalTtl() throws Exception {
         ContentDetailCacheEntry expected = found("redis-roundtrip");
 
         ContentDetailCacheEntry actual = newCache().getOrLoad(CONTENT_ID, () -> expected);
         String raw = redisTemplate.opsForValue().get(key(CONTENT_ID));
 
-        assertThat(actual).isEqualTo(expected);
+        assertThat(actual.snapshot()).isEqualTo(expected.snapshot());
         assertThat(raw).isNotNull().doesNotStartWith(TOMBSTONE_PREFIX);
         assertThat(objectMapper.readValue(raw, ContentDetailCacheEntry.class))
-                .isEqualTo(expected);
+                .isEqualTo(actual);
         assertThat(redisTemplate.getExpire(key(CONTENT_ID), TimeUnit.MILLISECONDS))
                 .as("FOUND entries must use the configured normal TTL plus or minus jitter")
                 .isBetween(239_000L, 360_000L);
@@ -140,8 +373,8 @@ class ContentDetailCacheRedisIntegrationTests {
             return found("second-source-must-not-run");
         });
 
-        assertThat(actual).isEqualTo(expected);
-        assertThat(l1Hit).isEqualTo(expected);
+        assertThat(actual.snapshot()).isEqualTo(expected.snapshot());
+        assertThat(l1Hit).isEqualTo(actual);
         assertThat(sourceLoads).hasValue(0);
     }
 
@@ -161,11 +394,11 @@ class ContentDetailCacheRedisIntegrationTests {
         ContentDetailCacheEntry fresh = found("fresh-after-eviction");
         ContentDetailCacheEntry actual = newCache().getOrLoad(CONTENT_ID, () -> fresh);
 
-        assertThat(actual).isEqualTo(fresh);
+        assertThat(actual.snapshot()).isEqualTo(fresh.snapshot());
         assertThat(objectMapper.readValue(
                 redisTemplate.opsForValue().get(key(CONTENT_ID)),
                 ContentDetailCacheEntry.class
-        )).isEqualTo(fresh);
+        )).isEqualTo(actual);
     }
 
     @Test
@@ -176,12 +409,13 @@ class ContentDetailCacheRedisIntegrationTests {
         ContentDetailCacheServiceImpl secondInstance = newCache();
         ContentDetailCacheEntry old = found("old-on-both-instances");
         ContentDetailCacheEntry fresh = found("fresh-after-commit");
-        firstInstance.getOrLoad(CONTENT_ID, () -> old);
-        assertThat(secondInstance.getOrLoad(CONTENT_ID, () -> old)).isEqualTo(old);
+        ContentDetailCacheEntry oldCached = firstInstance.getOrLoad(CONTENT_ID, () -> old);
+        assertThat(secondInstance.getOrLoad(CONTENT_ID, () -> old)).isEqualTo(oldCached);
 
         firstInstance.evict(CONTENT_ID);
-        assertThat(firstInstance.getOrLoad(CONTENT_ID, () -> fresh)).isEqualTo(fresh);
-        assertThat(secondInstance.getOrLoad(CONTENT_ID, () -> fresh)).isEqualTo(old);
+        ContentDetailCacheEntry freshCached = firstInstance.getOrLoad(CONTENT_ID, () -> fresh);
+        assertThat(freshCached.snapshot()).isEqualTo(fresh.snapshot());
+        assertThat(secondInstance.getOrLoad(CONTENT_ID, () -> fresh)).isEqualTo(oldCached);
 
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         ContentDetailCacheEntry refreshed;
@@ -190,8 +424,8 @@ class ContentDetailCacheRedisIntegrationTests {
             refreshed = secondInstance.getOrLoad(CONTENT_ID, () -> {
                 throw new AssertionError("after L1 expiry the fresh real L2 must satisfy the read");
             });
-        } while (refreshed.equals(old) && System.nanoTime() < deadline);
-        assertThat(refreshed).isEqualTo(fresh);
+        } while (refreshed.equals(oldCached) && System.nanoTime() < deadline);
+        assertThat(refreshed).isEqualTo(freshCached);
     }
 
     @Test
@@ -207,9 +441,9 @@ class ContentDetailCacheRedisIntegrationTests {
         ContentDetailCacheEntry actual = newCache().getOrLoad(CONTENT_ID, () -> expected);
         String repairedRaw = redisTemplate.opsForValue().get(key(CONTENT_ID));
 
-        assertThat(actual).isEqualTo(expected);
+        assertThat(actual.snapshot()).isEqualTo(expected.snapshot());
         assertThat(objectMapper.readValue(repairedRaw, ContentDetailCacheEntry.class))
-                .isEqualTo(expected);
+                .isEqualTo(actual);
     }
 
     @Test
@@ -358,11 +592,11 @@ class ContentDetailCacheRedisIntegrationTests {
             ContentDetailCacheEntry recovered = found(recoveredContentId, "redis-recovered");
             ContentDetailCacheEntry recoveredResult = cache.getOrLoad(recoveredContentId, () -> recovered);
 
-            assertThat(recoveredResult).isEqualTo(recovered);
+            assertThat(recoveredResult.snapshot()).isEqualTo(recovered.snapshot());
             assertThat(objectMapper.readValue(
                     unavailableTemplate.opsForValue().get(key(recoveredContentId)),
                     ContentDetailCacheEntry.class
-            )).isEqualTo(recovered);
+            )).isEqualTo(recoveredResult);
         } finally {
             if (paused && isolatedRedis.getContainerId() != null) {
                 DockerClientFactory.instance().client()
@@ -390,7 +624,46 @@ class ContentDetailCacheRedisIntegrationTests {
     }
 
     private ContentDetailCacheServiceImpl newCache() {
-        return new ContentDetailCacheServiceImpl(redisTemplate, objectMapper, properties);
+        return newCache(Clock.systemUTC());
+    }
+
+    private ContentDetailCacheServiceImpl newCache(Clock clock) {
+        var cache = new ContentDetailCacheServiceImpl(redisTemplate, objectMapper, properties, clock);
+        caches.add(cache);
+        return cache;
+    }
+
+    private ContentDetailCacheEntry seedStaleSnapshot() throws Exception {
+        return seedSnapshot(System.currentTimeMillis() - 1);
+    }
+
+    private ContentDetailCacheEntry seedSnapshot(long refreshAt) throws Exception {
+        return seedSnapshot(CONTENT_ID, refreshAt);
+    }
+
+    private ContentDetailCacheEntry seedSnapshot(long contentId, long refreshAt) throws Exception {
+        ContentDetailCacheEntry old = found(contentId, "old");
+        long expiresAt = System.currentTimeMillis() + 30_000;
+        ContentDetailCacheEntry timed = new ContentDetailCacheEntry(old.state(), old.snapshot(), refreshAt, expiresAt);
+        redisTemplate.opsForValue().set(key(contentId), objectMapper.writeValueAsString(timed), Duration.ofSeconds(30));
+        return timed;
+    }
+
+    private TimedRead timedRead(ContentDetailCacheServiceImpl cache, Supplier<ContentDetailCacheEntry> loader) {
+        long start = System.nanoTime();
+        ContentDetailCacheEntry entry = cache.getOrLoad(CONTENT_ID, loader);
+        return new TimedRead(entry, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+    }
+
+    private void assertRequests(String phase, TimedRead leader, TimedRead follower, String title, AtomicInteger loads) {
+        assertThat(leader.entry().snapshot().title()).isEqualTo(title);
+        assertThat(follower.entry().snapshot().title()).isEqualTo(title);
+        assertThat(loads).hasValue(1);
+        System.out.printf("detail-cache phase=%s sourceLoads=%d firstMs=%d secondMs=%d errors=0%n",
+                phase, loads.get(), leader.millis(), follower.millis());
+    }
+
+    private record TimedRead(ContentDetailCacheEntry entry, long millis) {
     }
 
     private ContentDetailCacheEntry found(String title) {
@@ -468,6 +741,14 @@ class ContentDetailCacheRedisIntegrationTests {
         return RedisConstants.CONTENT_DETAIL_KEY + contentId;
     }
 
+    private static String leaseKey() {
+        return leaseKey(CONTENT_ID);
+    }
+
+    private static String leaseKey(long contentId) {
+        return RedisConstants.CONTENT_DETAIL_LEASE_KEY + "{" + key(contentId) + "}";
+    }
+
     private static void await(CountDownLatch latch, String failureMessage) {
         try {
             if (!latch.await(10, TimeUnit.SECONDS)) {
@@ -477,5 +758,13 @@ class ContentDetailCacheRedisIntegrationTests {
             Thread.currentThread().interrupt();
             throw new AssertionError(failureMessage, exception);
         }
+    }
+
+    private void awaitKeyMissing(String redisKey) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (Boolean.TRUE.equals(redisTemplate.hasKey(redisKey)) && System.nanoTime() < deadline) {
+            TimeUnit.MILLISECONDS.sleep(10);
+        }
+        assertThat(redisTemplate.hasKey(redisKey)).isFalse();
     }
 }

@@ -1,5 +1,204 @@
 # demo0 API 测试执行结果（唯一记录文件）
 
+## 个人页、系统通知和扫码提示修复（2026-12-03）
+
+- 游客打开个人页或通知页时显示登录入口，并保留登录后的返回地址。浏览器确认游客看不到资料编辑或退出操作，测试账号登录后仍可编辑自己的资料。查看他人资料遇到 401 时也提供登录入口。
+- 系统通知在 MySQL 里先按接收人和类别筛选，再分页。集成测试放入 21 条更新的点赞及另一个账号的系统消息，验证本账号的两条旧系统消息可分别翻出。系统未读和回答采纳分组与列表一致。
+- 关闭扫码时三个入口返回可识别的 501，浏览器显示当前环境未启用。开启后用真实微信接口验证，现有首页和扫码确认页均返回 `85412`（`personal entity not verified`）。当前 `5174` 的登录页已显示主体未认证。主体认证完成后仍需复验确认页版本和真机扫码。
+- Maven 合并运行曾复现上一测试的 Tomcat 关闭后无法读取限流 Lua，导致新上下文返回 429。Lua 资源改为由定义服务类的加载器读取，同一组 17 项定向检查通过。Web 构建和 4 项 Node 测试通过。
+- `5174` 现连 `9195` 的本地新版，继续读取原有帖子。
+- 顶部铃铛新增 296 像素宽的消息浮层，最多预览 4 条，复用通知接口。浏览器用已登录账号确认指针移入和点按可打开、点击外部和 Esc 可收起、「查看全部消息」能导航。实测为桌面浏览器，触屏真机待验。
+- 原库只读抽样中，92 条过审生活帖有 25 条带话题，64 条过审问答有 26 条带话题。问答的代表查询命中 `idx_deleted_audit_type_time` 后再排序。管理回填入口会批量入队并异步调用模型，本次抽样未触发回填。
+- 最新隔离副本 `mvn test` 共 681 项，678 通过、3 跳过、0 失败。消息浮层变更后 `npm run build` 和 4 项 Node 测试通过。
+- 同源 HTTPS 验收待完成。独立后端首次启动缺少 Qwen 配置，补充本地占位配置后在启动时初始化向量模型，供应商返回 401。按约定暂停重复启动。路由和反代要求已写入部署计划。
+
+## Web 原数据预览修复（2026-12-03）
+
+- `5174` 的旧 API 进程对 `/content/browse` 返回 401。用相同的本地数据库启动新版 API 后，问答、生活、话题、搜索和热榜恢复。现有数据仍从原库读取。
+- 浏览器按 End 到列表底部，首页 10 → 20 条，问答 12 → 24 条且无重复，生活 12 → 24 条，话题也自动续页。列表失败时仍可手动重试。
+- 使用本地联调账号读取原帖 99，返回 5 条回答，含 1 条已采纳。通知未读接口和 STOMP 连接通过。原进程继续运行，新 API 的 RabbitMQ 消费器关闭，本次仅验证连接和 HTTP 刷新。
+- 当时 `5174` 通过本机 `demo0-web/.env.local` 指向 `9194`。Web 构建和 4 项 Node 回归通过。
+
+## Web 用户端本地候选（2026-12-03）
+
+候选后端在临时副本构建，使用独立 MySQL、Redis、RabbitMQ 和 Elasticsearch，Web 通过 `127.0.0.1:5176` 访问。受测数据为 31 条合成帖子和两个开发联调账号。小程序确认页完成 TypeScript 检查。
+
+| 检查 | 结果 |
+| --- | --- |
+| 本地搜索恢复 | Docker 在运行，原 `demo0-es` 已退出。复用原数据卷和已安装 IK 的镜像启动 `demo0-web-es`，在本机 9200 恢复。浏览器搜索 `Spring` 返回两条帖子。 |
+| 首页和推荐 | 原本地站点保留主导航和六个话题入口，首页内部分类及排序按钮为 0。点击加载更多后帖子从 10 条增至 20 条，ID 全部不同。独立候选启用推荐发现并通过真实游标获取第二页。 |
+| 话题和搜索 | 话题 HTTP 两页各 15 条，ID 无交集，空话题返回空列表。浏览器加载更多从 12 条增至 24 条。搜索按时间排序的前两页首条为 631 和 616，按热度排序首条为 601。浏览器翻页和排序使用 URL 参数。 |
+| 扫码会话 | `ReadPathCacheRuntimeIntegrationTests#webLoginExchangesOnceAndReplacesPhoneSession` 验证游客无法确认、同一码只兑换一次、网页凭证可用且手机旧会话返回 401。微信码供应商使用测试替身。 |
+| 提交及通知 | 两个真实登录的联调账号在帖子 630 产生评论和楼内回复。原凭证查询及重放均返回回复 ID 2，数据库仅保留一条该回复。两条通知事件均为 Outbox `SENT` 和 Inbox `SUCCESS`，STOMP 由接收者收到。浏览器显示 2 条未读，点击后在楼内回复上聚焦。 |
+| 故障恢复 | 隔离 ES 暂停后显示「搜索暂不可用」，恢复后点重试返回 31 条匹配。无匹配关键词显示实际空结果。故障代理在后端写入后丢弃评论响应和首次状态查询，刷新浏览器后找回原评论，数据库只写入一次。 |
+| 话题执行计划 | 31 条隔离数据下，带 JSON 标签筛选的查询为全表扫描加排序。正式数据规模下的查询耗时还需实测。 |
+| 桌面键盘 | Enter 打开图片预览后聚焦关闭按钮，Shift+Tab 保留在单按钮弹窗内，Esc 返回原配图按钮。空标题提交聚焦「问题标题」并显示关联错误。 |
+| 构建与回归 | Web `npm run build` 通过，4 项 Node 测试通过。小程序 `npm run typecheck` 通过。主服务 `mvn -q test` 共 677 项，674 通过、3 跳过，0 失败。 |
+| 扫码断言抽查 | 在临时副本将手机旧会话的预期改为 200，测试因实际返回 401 而失败。随后恢复临时副本的原断言。 |
+
+独立复核覆盖扫码、提交恢复、公开浏览与历史查询、通知连接和定位。根据复核补验空请求体和 JSON `null`，实际 HTTP 联测均返回业务码 400，扫码回归通过。
+
+候选的 RabbitMQ、审核状态变更、事件和通知在本地验证。云端验收仍需包含确认页的小程序版本、微信真机、同源 HTTPS 入口及正式 OSS 和审核服务。
+
+## 管理端封禁与解封同步（2026-11-15）
+
+**状态 PASS。** 计划内后端定向 36 项、补充认证及读缓存回归 22 项、共享 MQ 回归 18 项、分层检查 5 项、管理端测试 18 项通过，管理端构建通过。2026-11-16 复核执行记录。
+
+按 [管理端接口用例](cases/05-admin.http) 的 P6-04 至 P6-06a，在隔离的 MySQL 8.0.43、Redis 7.2、RabbitMQ 3.13 和 Spring Boot 临时 HTTP 端口联调。管理操作通过真实 JWT 和权限检查，目标为开发登录的第二测试账号 `test2`。同步重试的容器队列 TTL 和 Inbox 等待时间均设为 2 秒，应用默认值为 60 秒，首次失败后最多重试 3 次。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| 事务回滚与审计失败 | 回滚后账号状态、登录态、Redis 封禁标记和粉丝排行保留操作前结果。MySQL 无成功审计和同步事件。成功审计故障通过 HTTP 触发，独立失败审计落库。 |
+| 封禁、解封与认证 | 两个 POST 返回业务码 200 和 `SYNCING`。Outbox 确认路由，Redis 应用完成，Inbox 才标记 `SUCCESS`，查询转为 `APPLIED`。封禁生效后，`test2` 重新登录、旧 JWT 的受保护 HTTP 和新 STOMP CONNECT 均被拒绝，已建立的 STOMP 会话继续连接。解封后新 JWT 可用于真实 HTTP 和新 STOMP 连接，独立预热的另一份认证缓存也能使用新 JWT。迟到退出保留封禁标记。 |
+| 乱序与重投 | 先投递解封，尚未执行的封禁撤销随解封完成。再投递旧封禁、重放同一解封，并用删除测试 Inbox 成功行模拟 Redis 写入后中断。新登录令牌、会话顺序号和正常状态保持正确。 |
+| 消息身份 | 使用真实事件 ID 投递目标账号错误的消息，修复前会占用该事件的 Inbox 记录。消费前与 Outbox 核对事件身份后，错误投递进入 RabbitMQ 死信，正确投递独立完成。 |
+| Redis 暂停及恢复 | 用真实 Redis 暂停制造超时，Inbox 进入 `RETRYING`。恢复写入后由 RabbitMQ 延迟队列投回，Redis 正确应用，成功审计仍为一条。 |
+| 死信、重放与保留 | Redis 排行键类型不符时，重试耗尽进入 Inbox `DEAD` 和 RabbitMQ 死信，状态页显示「同步失败」。纠正测试键后经事件中心接口重放原事件，状态回到「已生效」。清理作业保留账号最新同步结果。 |
+| 管理端 | 状态提示映射、旧回包隔离、页面退出停止轮询和暂时故障重试均通过。HTTP 或响应体报告 401、403、404 时停止轮询，显示「暂无法查询」。Vite 构建通过。 |
+
+回滚修复前，定向测试证实封禁会在事务回滚前清理登录态，解封会在成功审计失败前清除封禁标记。隔离运行态还证实解封后旧的本地封禁快照会拒绝刚签发的 JWT。现仅在 Redis 确认无封禁标记而本地快照仍判封禁时重新读取一次 MySQL。正常登录为 JWT 加入独立 ID，并原子检查 Redis 封禁标记后保存会话。
+
+独立审查发现两处问题，均先用测试复现再修复。模拟已通过鉴权、迟到执行的旧退出请求，确认原行为会删除 Redis 中的新 JWT。普通退出已复用 Redis 比较后删除，复审确认只会撤销本次请求的令牌。管理端原先只看 HTTP 状态，响应体中的 401 会使轮询持续；请求层现保留业务错误码，复审确认 401、403 和 404 均能停止轮询。
+
+状态接口沿用 `USER_BAN`。已完成的记录按原规则清理，另外保留每账号最新操作、最近一次封禁的 Outbox 记录及最新操作的 Inbox 成功记录。Lua 按当前单 Redis 实例的已有键原子处理登录态、封禁标记、粉丝排行和已应用顺序号。
+
+- 后端执行 `mvn '-Dtest=UserReadCacheWritePathTest,AdminUserServiceImplTrendingCacheTest,UserAccessSyncRuntimeIntegrationTests,AdminMethodSecurityTests' test`。补充执行 `TokenAuthenticationServiceImplTests`、`TokenAuthenticationServiceImplBotTokenTest`、`AdminPasswordLoginIntegrationTests` 与 `ReadPathCacheRuntimeIntegrationTests#productionGovernanceServicesCommitAndRollbackRealUserReadCaches`。
+- 消息身份修复后复跑上述计划内 36 项，并执行 `mvn -o '-Dtest=PackageArchitectureTest,ReadPathCacheRuntimeIntegrationTests#productionGovernanceServicesCommitAndRollbackRealUserReadCaches' test`，6 项通过，治理回归用例不重复计数。
+- 共享事件与清理回归执行 `mvn -o '-Dtest=ReliabilityMySqlIntegrationTests' test`，18 项通过。
+- 审查修复后执行 `mvn -o '-Dtest=UserReadCacheWritePathTest,AdminUserServiceImplTrendingCacheTest,UserAccessSyncRuntimeIntegrationTests,AdminMethodSecurityTests,TokenAuthenticationServiceImplTests,TokenAuthenticationServiceImplBotTokenTest,AdminPasswordLoginIntegrationTests,ReadPathCacheRuntimeIntegrationTests#productionGovernanceServicesCommitAndRollbackRealUserReadCaches,PackageArchitectureTest' test`，63 项通过，失败、错误和跳过均为 0。
+- 连续启动、关闭应用上下文时，补充回归曾发现 Lua 资源读到了已关闭的 Web 容器类加载器。改为由账号同步服务的类加载器读取后，相同回归通过。将解封审计失败用例的 Redis 删除断言临时改为反向预期时，用例如预期失败，恢复后整组通过。
+- 管理端执行 `node --test tests/user-access-sync.test.mjs tests/user-list-detail-race.test.mjs tests/admin-session.test.mjs` 和 `npm run build`，6 项同步与详情测试、12 项会话回归通过。
+
+既有测试调整涉及 `UserReadCacheWritePathTest.java`、`AdminUserServiceImplTrendingCacheTest.java`、`AdminMethodSecurityTests.java`、`ReadPathCacheRuntimeIntegrationTests.java` 和 `user-list-detail-race.test.mjs`。断言适配从事务内写 Redis 到提交后完成的契约，治理回归等待真实消费后再校验 Redis，管理端竞态用例补充状态接口替身。
+
+以上证据来自本地自动化联调与构建。全量 Maven 测试、浏览器人工验收和线上部署未执行。
+
+## 热帖详情缓存击穿（2026-11-15）
+
+**状态 PASS。** 59 项计划内定向测试、4 项配置测试、6 项运行态详情回归均通过。
+
+在 Testcontainers 的 Redis 7.2、MySQL 8.0.43 和 Spring Boot 临时 HTTP 端口验收。HTTP 测试采用隔离环境的发帖自动通过配置，并隔离外部向量同步。校验范围见[实施计划](../plans/2026-11-15-content-detail-cache-stampede.md)。
+
+| 分层 | 结果 |
+| --- | --- |
+| 缓存单元与真实 Redis | 两个实例共用同键租约。覆盖旧 JSON、负缓存、墓碑冲突、租约失效后换主、等待超时、后台加载异常、刷新池两路占满后的拒绝、回填结果不明时跳过 L1。 |
+| 事务后失效 | 详情缓存写路径回归通过。 |
+| 真实 HTTP、MySQL、Redis | 经 HTTP 发布新帖，详情读取成功。作者经 HTTP 删帖后，MySQL 的 `is_deleted=1`，Feed 删除与搜索校准 Outbox 记录落库，Redis 写入墓碑。再次请求返回业务码 `400` 和「内容不存在」，Redis 回填 `NOT_FOUND`。另一缓存实例的 L1 到期后读到同一负结果。既有的详情、防串号、提交与回滚、Redis 故障降级用例同时回归。 |
+
+两个缓存实例共享真实 Redis，用受控加载器访问同一个帖子键。时间从调用缓存入口到返回，两种情况各取一对请求。
+
+| 时点 | 加载器执行次数 | 先到 / 后到请求 | 请求错误 |
+| --- | ---: | ---: | ---: |
+| 逻辑过期，两边 L1 已预热 | 1 | 9 / 7 ms | 0 |
+| 物理过期，加载器受控阻塞 | 1 | 51 / 52 ms | 0 |
+
+真实 MySQL 样本来自同一条新发布的帖子。直接调用生产加载器构建公共快照 20 次，重建 P95 为 **4.09 ms**（最近秩），最大 **4.31 ms**。一次冷详情 HTTP 请求为 **42.83 ms**，包含鉴权、缓存回填、作者信息和访问者状态组装。
+
+旧 JSON 会在首次有效回填时获得时间字段。当前配置提前 **30 秒**尝试刷新，每个实例最多同时后台刷新 **2** 条帖子，物理过期的竞争方使用 **200 ms** 的轮询预算，Redis 命令遵循客户端超时。30 秒给 5 秒租约到期后再次尝试留出余量，200 ms 覆盖本轮观测到的重建及竞争等待。等待耗尽后允许额外本地回源，租约换主后旧持有者的提交与释放均会被拒绝。以上为隔离环境配置依据，生产负载下的延迟与回源次数待观测。
+
+独立审查后补齐回填异常的 L1 保护与后台线程池饱和用例。Redis 的 `CLUSTER KEYSLOT` 实测同一帖子的旧数据 key 和新租约 key 均为 `14282`。临时禁用测试产物里的 Lua 租约所有者判断后，旧持有者测试如预期失败，随后恢复并核对脚本内容。
+
+按计划执行 `mvn '-Dtest=ContentDetailCacheServiceImplTest,ContentDetailCacheRedisIntegrationTests,ContentDetailCacheWritePathTest' test`。同时定向执行 `ReadPathCachePropertiesTest` 和 `ReadPathCacheRuntimeIntegrationTests` 的六个详情相关用例。接口初跑补齐隔离库遗漏的 Outbox `trace_id`，并隔离了返回 404 的外部向量同步调用。最终合跑时，Redis 暂停用例经历约 25 分钟日志间隔，超过 360 秒墓碑 TTL。原用例单独重跑通过。
+
+若需要停止后台刷新，将 `CONTENT_DETAIL_REFRESH_AHEAD_SECONDS` 设为 `0` 并重启服务。
+
+## 关注流、点赞、评论及搜索十用户压测（2026-10-05）
+
+PASS（本轮有限负载）：用户授权一次性测试四项，复用普通账号 10001～10010。2026-10-05 16:59:28～16:59:34，本机 IDEA 后端 `127.0.0.1:9191` 与 JMeter 5.6.3 同机，非 GUI 顺序执行五个线程组（评论与回复各一组）。每组 10 线程、0 秒升压、每线程 10 次、无思考时间，共 500 请求；每组观测峰值均为 10 活跃线程。HTTP、业务码以及非空列表/状态断言全部通过。JMeter 正常结束，未追加重复压测。
+
+| 场景 | 请求数 | 平均 / 中位数 ms | P95 / P99 ms | 最大 ms | 错误率 | 样本跨度 s | 本轮吞吐 req/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 关注流 | 100 | 67.52 / 62 | 124 / 124 | 124 | 0% | 1.368 | 73.10 |
+| 点赞 / 取消点赞 | 100 | 171.57 / 161 | 289 / 305 | 315 | 0% | 1.816 | 55.07 |
+| 一级评论列表 | 100 | 17.41 / 15 | 39 / 42 | 44 | 0% | 0.232 | 431.03 |
+| 回复列表 | 100 | 19.14 / 17 | 34 / 36 | 38 | 0% | 0.252 | 396.83 |
+| 搜索 | 100 | 113.14 / 105 | 202 / 248 | 273 | 0% | 1.191 | 83.96 |
+
+分位数按排序后的 nearest-rank 统计；吞吐按该组首请求开始至末请求结束计算。各组仅持续不到两秒，吞吐只描述本轮样本，不能作为稳定 QPS、容量上限或优化收益。各场景负载、读写内容不同，不根据横向数值直接认定某接口有缺陷。原始 JTL 每组十账号各十次，线程与用户绑定由独立 CSV 保持。
+
+**有效数据范围**：关注流在预检查阶段通过真实 HTTP 为十账号临时增加作者 1、24、10 的关注，共 30 条，随后每次加载十条真实帖子，非空列表与作者范围断言通过。点赞针对帖子 156，每账号交替五次点赞、五次取消，实际走状态变更路径，不把重复 `liked=true` 的幂等空操作当成全部写压测。一级评论针对帖子 69（11 条可见一级评论），交替第一页/第二页及时间/点赞排序；回复针对帖子 136、父评论 462（2 条可见回复），交替时间正倒序。搜索使用 `111`（预检总命中 4）及 `11111`（预检总命中 12、第一页 10），不是只测试空搜索响应。
+
+**状态核对与恢复**：压测前十账号对帖子 156 均未点赞，总计数 0。压测后恢复调用之前，十次详情核对均为 isLiked=false、liked=0。恢复取消点赞及本轮新增关注的 HTTP 调用全部成功；随后直接只读查询 MySQL：帖子计数 0、实际点赞关系 0、十账号目标帖子点赞关系 0，十账号对三位目标作者的有效关注关系 0。没有删除测试产生的通知、Outbox、搜索历史或其他异步业务副作用，不宣称完全回滚。
+
+**发现与后续**：本轮没有请求失败或点赞计数错误。点赞 P95 289 ms、搜索 P95 202 ms，是本组下一步优先分析的链路，但没有既定响应目标或服务端耗时分解，不能直接判定需要改 SQL。执行后只读查看 MySQL 配置：slow_query_log=ON，long_query_time=10.000000 秒；这一阈值不足以发现百毫秒级 SQL。未修改配置、未采集本轮逐 SQL 耗时、锁等待或 CPU/连接池数据，因此当前没有具体慢 SQL 治理结论。后续先按开发环境设定合适采样阈值并采集证据，再决定 SQL/索引优化。
+
+脚本为 `perf/core-10-users.jmx`，本机编排为 `perf/run-core-load.py`；原始 JTL、运行日志、统计摘要分别为 `perf/results/core-10-users.jtl`、`core-10-users-run.log`、`core-10-users-summary.json`。会话保留在仓库外，脚本及文档不包含 Token。步骤和边界见 [核心接口压测说明](../../perf/核心接口压测说明.md)。
+
+### 点赞与搜索耗时排查（2026-10-05）
+
+PASS（排查与有限采样，不是优化验收）：用户要求合理分析耗时。只读检查代码、原始 JTL、MySQL 索引/执行计划及 performance_schema 累计统计；补充六次串行真实点赞状态切换、六次搜索 HTTP 与六次同条件直接 ES 检索，没有新增并发轮次，没有修改生产代码、SQL、索引或慢日志配置。诊断采样存于忽略目录 `perf/results/core-diagnosis-samples.json`。
+
+**点赞**：十账号更新同一帖子 156 的 `tb_content.liked`。代码在一个事务中先写点赞关系、更新计数，再追加 Outbox，并回读帖子；成功点赞其他作者帖子包含通知、行为、热度、搜索校准四条 Outbox，取消点赞包含热度、搜索校准两条。Outbox 落库属于请求事务，实际 MQ 投递/消费是异步；提交后缓存失效和 Redis 状态更新回调也在同步请求返回链路中。因此既有事务写入成本，也存在同一计数行竞争，详情缓存不能消除这些写操作。
+
+排查首次 MySQL digest 快照：计数 UPDATE calls=100、平均 122.353 ms、最大 255.094 ms、errors=0；SUM_LOCK_TIME / COUNT_STAR=121.655 ms。该累计统计没有在压测前清零，虽然次数与本轮一百次真实变更一致，也不能直接当成逐请求追踪。LOCK_TIME 按 MySQL 文档定义是等待表锁的时间，不能把它原样命名为 InnoDB 行锁等待；同一计数行竞争的判断由代码与串行/并发差异共同支持，未采集压测当时 data_lock_waits 的阻塞链。帖子查询使用 PRIMARY、点赞关系有 `(content_id,user_id)` 唯一索引，没有发现这一链路缺少主键/关系索引。
+
+六次串行真实点赞/取消：50.77～77.80 ms，平均 60.41 ms；最后 isLiked=false、liked=0。此前并发平均 171.57 ms，LIKE 子样本平均 169.02 ms、UNLIKE 平均 174.12 ms。原始 JTL 平均连接耗时仅 0.49 ms，平均首响应延迟 171.50 ms；客户端新建连接不是主要解释。不同工具/时间的串行采样不是严格 A/B，但结合 UPDATE 耗时，主要应优先分析计数更新竞争与持锁事务长度，不能归因于“SQL 全表扫描”，也不能单靠增加索引解决。
+
+**搜索**：请求链路为 ES 检索 → 同步记录搜索历史（一次查询加一次插入/更新）→ 批量作者缓存补齐 → 每条内容单独 `getContentImageUrls` 查询 MySQL。逐条图片读取是确定的额外查询，十条结果就是十次图片 SELECT，即使图片为空仍发查询；作者补齐已经批量，不应重复描述为作者 N+1。搜索词 `111` 返回 4 条、压测平均 98.22 ms；`11111` 第一页 10 条、平均 128.06 ms。结果条数与耗时关系支持额外装配开销，但两者同时有不同关键词/ES 查询成本，不能把约 30 ms 差值全部算给图片 SQL。
+
+MySQL EXPLAIN：图片查询使用 `idx_content_id_sort(content_id,sort)`，搜索历史使用 `idx_user_keyword_deleted(user_id,keyword,is_deleted)`，均为 ref 访问，样本预计一行；当前搜索历史 62 行。累计 digest：图片 SELECT 平均 0.185 ms（1822 次，不只本轮），历史查询 0.513 ms、历史更新 2.981 ms、历史插入 8.400 ms；没有发现这些 SQL 自身明显扫描瓶颈，但不能忽略 JDBC 往返、结果装配和同步写入的总成本。
+
+本机 ES 8.18.8，六次同查询条件直接检索的服务端 took=17～39 ms；直接查询与 API 返回的内容 ID 集合匹配。六次 API 串行搜索 53.93～100.78 ms，平均 80.56 ms。直接 ES 首次 HTTP 请求 496.60 ms、之后 38.35～55.57 ms，提示新连接/首次请求或环境抖动影响；未定位具体成因，不删除这个异常采样、不将 took 当成端到端耗时。直接 ES 请求和 API 请求是不同请求，不能相减得到准确的后端分段耗时。原始压测搜索平均连接耗时 0.31 ms，首响应延迟 113.09 ms。
+
+**判断与优先级**：两者相对详情/评论更慢有合理链路解释，本轮无失败、无计数错误，但没有既定 SLA 或持续负载证据，不能宣称达到生产性能目标。点赞有明确的同帖计数更新耗时线索；搜索有明确的逐条图片查询改善空间。后续优先批量补齐搜索图片，再测量/缩短点赞事务持锁范围；保留业务与 Outbox 的事务一致性，不为了追求数字直接移走可靠事件或改成 Redis 独立计数。是否实施优化由后续任务决定，本轮仅完成排查。
+
+LOCK_TIME 口径来源：[MySQL 8.0 statement event columns](https://dev.mysql.com/doc/refman/8.0/en/performance-schema-events-statements-current-table.html)。
+
+## 首页热度列表十用户压测（2026-10-05）
+
+PASS（短时压测）：用户授权开始第二项测试，接口为 `GET /content/recommend?scene=hot&pageSize=10`。本机 IDEA 后端与 JMeter 5.6.3 同机，非 GUI，10 线程在 1 秒内启动，每线程 10 次；压测用户 10001～10010 各有独立会话，每线程单独 CSV 固定身份，原始 JTL 核对每线程只有一种用户标签。
+
+| 样本数 | 不同账号 | 平均 / 中位数 | P90 / P95 / P99 | 最小 / 最大 | 错误率 | JTL 区间吞吐量 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100（每用户 10） | 10 | 40.01 / 36 ms | 45 / 78 / 109 ms | 27 / 110 ms | 0% | 80.78 次/秒 |
+
+执行时间约 16:45:50—16:45:51（Asia/Shanghai）。HTTP 200、业务 code=200、列表恰好 10 条、contentId 不重复、作者 ID 存在、auditStatus=1、isLiked/isCollected 为布尔值等断言全部通过。未创建或更改任何互动事实，所以这不能替代有不同点赞/收藏数据时的防串号验证。
+
+原始采样区间 1.238 秒，峰值活跃线程 10；分位数采用最近秩法。JMeter 控制台摘要吞吐量 72.0 次/秒与 JTL 首样本开始至末样本完成口径不同，表中使用后者。约一秒的小样本不能作为持续 QPS 或最大容量结论，尤其包含线程升压阶段。
+
+脚本 `perf/hot-list-10-users-100.jmx`；数据 `perf/results/hot-list-10-users-100.jtl`；日志 `hot-list-10-users-100-run.log`；统计 `hot-list-10-users-summary.json` 均在 perf/results 下。会话 CSV 在仓库外，通过 sessionDir 属性加载，Token 不进 JMX 或结果记录。步骤见 [热度列表压测说明](../../perf/热度列表压测说明.md)。
+
+结论：十个独立普通账号的热度列表第一页请求正常，平均约 40 ms，最慢 110 ms，本轮未暴露明显性能问题。与详情接口的场景、数据量、身份和时长不同，不用两者吞吐量直接计算优化收益。未采集慢 SQL、SQL 查询次数或服务端资源，因此不能据此断言没有 N+1 或数据库瓶颈。按用户适度测试要求仅运行这一轮，不继续加压；后续慢 SQL 治理应先采集真实查询与耗时证据。
+
+## 帖子详情分步压测（2026-10-05）
+
+### 十个独立压测账号准备（2026-10-05）
+
+PASS（账号与会话准备，不是并发压测）：使用本地 `perf/PrepareLoadUsers.java` 在回环地址 demo 库创建专用普通用户，ID 10001～10010、昵称压测用户01～10，openid 前缀 `perf_local_20261005_`。MySQL 批次事务提交后复用既有 SessionServiceImpl 登录逻辑生成并登记十个不同 Token；不改生产登录接口、开发登录开关、会员认证、管理角色或既存用户。会话 CSV 写在仓库外 TEMP 下，文档与脚本不包含 Token。
+
+每个 Token 分别调用 `/user/security-context`、`/user/info`、`/content/recommend?scene=hot&pageSize=10`，共 30 次串行 HTTP 核对：全部业务 code=200，服务端用户 ID 与各自 Token 对应，昵称正确，roles=[USER]、verified=false，热度列表均返回 10 条。独立 Token 数量为 10。原用户 1、24 会话未替换；未启动这十个账号的并发测试。初始化工具属于一次性 fixture 脚本，按 AGENTS.md 降档做源码模式编译/执行与真实 HTTP 验证，没有新增生产代码或测试断言。
+
+账号与会话文件位置见 [压测账号说明](../../perf/压测账号说明.md)。账号是本地 fixture，经项目会话服务签发后由真实 HTTP 安全过滤链识别；不能描述为十位微信真实授权用户。
+
+独立审查提出两项复用/输出风险后已修复：复用检查增加 user_role、tb_user_auth 权威事实；CSV 目录真实路径检查与原子文件替换避免输出链接指向仓库。修复后原十个 ID 保持不变，再准备会话并执行十次安全上下文复验，均为正确对应 ID、USER、verified=false。没有额外创建用户或执行并发压测；未做符号链接攻击实测，目录解析与替换边界经代码检查。
+
+环境：本机 IDEA 后端 `127.0.0.1:9191`，JMeter 5.6.3 GUI 同机；一个登录账号访问已审核帖子 152。HTTP 200、业务 code=200、返回帖子 ID 一致均有断言。数据来源为用户提供的聚合报告截图；未取得首轮原始 JTL，也未采集服务端资源与 SQL 耗时。
+
+| 轮次 | 配置 | 实际样本 | 平均/中位数 | P90/P95/P99 | 最小/最大 | 错误率 | 吞吐量 | 结论 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 01 单请求 | 1 线程 × 1 次 | 1 | 65/65 ms | 65/65/65 ms | 65/65 ms | 0% | 15.4 次/秒 | PASS：仅请求与断言校验通过 |
+| 02 小规模并发 | 5 线程，1 秒启动，每线程 10 次 | 50 | 31/31 ms | 41/42/71 ms | 15/71 ms | 0% | 46.6 次/秒 | PASS：短时热点访问通过 |
+| 03 持续并发 | 非 GUI，10 线程，5 秒升压；实际 141.08 秒，人工停止 | 71,279 | 19.10/18 ms | 26/30/37 ms | 0/300 ms | 0.0112%（8 次） | 505.23 次/秒 | PARTIAL：性能数据已取得，未按计划 60 秒自动结束 |
+| 04 两用户并发 | 非 GUI，10 线程，1 秒升压，每线程 10 次；用户 1/24 交替访问最新审核帖子 155 | 100 | 15.02/13 ms | 未单列/25/61 ms | 10/61 ms | 0% | 86.73 次/秒 | PASS：两种真实登录身份，各 50 次请求通过 |
+
+首轮接收/发送速率为 13.21/4.69 KB/s。65 ms 表示该次客户端观测响应耗时，不能拆成 SQL 耗时。只有 1 个样本，各分位数自然相同；15.4 次/秒是这一次请求计算出的吞吐量，不能作为持续 QPS 或容量结论。此前同帖已经被访问，未证明冷缓存；当前没有慢 SQL 优化依据。
+
+第二轮截图显示接收/发送 40.00/14.20 KB/s。已读取 `perf/results/content-detail-05-users.jtl` 核对：50 条、失败 0、精确平均 31.34 ms、最小 15 ms、最大 71 ms；表中分位数采用 JMeter 聚合报告口径。该轮约一秒，不能证明持续吞吐量。平均比首轮低可能来自缓存、连接复用和运行状态差异，尚未采集证据定位原因，不能解释为并发让接口变快。
+
+第三轮已由代理执行（2026-10-05 16:09:20—16:11:41，Asia/Shanghai），使用现有登录账号与帖子、无思考时间，10 线程均运行到停止。原始 JTL 为 `perf/results/content-detail-10-users-60s.jtl`，执行日志为同目录 `content-detail-10-users-60s-run.log`，统计为 `content-detail-10-users-summary.json`。本轮分位数采用排序后最近秩法（ceil(N×p)），吞吐量采用首样本开始至末样本完成的实际区间。
+
+脚本实际缺失 ThreadGroup.scheduler 开关，导致未在 60 秒结束；发现后发出 StopTestNow，实际采集 141.08 秒。停止同时有 8 个在途请求返回 Socket closed，时间均为 16:11:41.228—.243，与日志中停止/中断采样吻合。原始失败不删除、不改写成零错误：71,271 次 HTTP 200 且业务断言通过，8 次客户端停止引起的 SocketException；停止前定期摘要均为零错误。最小 0 ms 也包含中断样本。
+
+已补回脚本的调度器开关，静态确认开启且 duration=60、threads=10、ramp=5、loops=-1。遵照用户“适当、不必过多测试”，没有重跑，也没有继续加压；修正后的自动到时停止行为未实测。接口在本机、单账号、同帖子、已有访问/缓存的范围内约 505 次/秒，P95 30 ms，未发现明显持续恶化或业务失败；不能视为最大容量、冷缓存或真实多账号验证。未采集服务端 CPU/连接池与慢 SQL，不能判断是否存在低于慢日志阈值的 SQL 问题。
+
+说明见 [帖子详情压测说明](../../perf/帖子详情压测说明.md)。
+
+第四轮（2026-10-05 16:23，Asia/Shanghai）：用户要求不同用户访问最后一个帖子。现场仅存在两个有效会话，验证用户 1、24 登录可用；按 latest 列表取得最新审核通过内容 155。没有创建账号、伪造身份或替换现有会话。`perf/content-detail-multiuser-100.jmx` 使用全线程共享 CSV，每次请求交替读取两种身份，10 个线程各 10 次；并非 10 个不同账号。Token 只放本机临时 CSV，通过 `-JsessionCsv=<path>` 传给 JMeter，脚本无 Token，临时 CSV 已删除；重跑须重新准备有效会话 CSV（列 userId,token）。
+
+原始结果：`perf/results/content-detail-multiuser-100.jtl`；日志为同目录 `content-detail-multiuser-100-run.log`；统计为 `content-detail-multiuser-summary.json`。用户 1 请求 50 次、平均 14.86 ms，用户 24 请求 50 次、平均 15.18 ms，均零错误；HTTP 与业务/内容 ID 断言通过。实际采样区间 1.153 秒，峰值活跃线程 10，P95/P99 采用最近秩法；JMeter 控制台吞吐量为 76.3 次/秒，其摘要计时区间与 JTL 首请求开始至末请求完成不同，表中统一使用 JTL 区间 86.73 次/秒。
+
+结论：本轮两身份的热点详情请求都正常，未出现明显耗时差异。但帖子从 152 换为 155，时长/请求数也不同，不能直接用这轮吞吐量与上一轮比较容量或缓存收益；未验证用户特有互动状态是否串号（两用户未构造不同点赞/收藏事实）。遵照适度验证要求，只执行一次 100 请求，不继续加压。
+
 > **说明**：本文件是测试执行的**唯一落盘位置**。每个接口占一节；成功、失败、阻塞、跳过均写在此处，不再分散到其他文件。
 >
 > **状态枚举**：`PENDING` 未测 | `PASS` 通过 | `PARTIAL` 部分通过 | `FAIL` 失败 | `BLOCKED` 环境阻塞 | `SKIP` 主动跳过
@@ -2563,6 +2762,15 @@ TDD 记录：配置缺少 Discovery API 的 RED、实际推荐 HTTP 丢失会话
 
 独立审查最终 PASS：Selector 主推荐排除、新页删帖补位、同主体多批曝光 drain 与新GET顺序三项均闭环；复查未发现明确残留 P1/P2。复查仅检查相关源码和已执行证据，没有新增测试。
 
+## S-IDEM 本地工程接入修复（2026-10-05）
+
+- CONFIRMED：开发者工具原打开 D 盘历史工程；数据库帖子 153、154、155 为三份真实写入。旧发帖逻辑在实名认证 await 之后才阻止连点，且无 Idempotency-Key。
+- PASS：临时 wx 边界检查旧工程三连点为 3 次无 Token POST，桌面当前 TS 为 1 次携带 UUID 的 POST；现有 submission-page.test.cjs 三项通过。未执行真实 HTTP 写入或压测。
+- PASS：本地 demo 库应用 V_http_submission.sql，独立凭证表 InnoDB、唯一索引 uk_user_scene_token 和状态过期索引确认存在；迁移后凭证数为 0，原重复帖子未修改。
+- PASS（结构检查）：home/index.wxml 缺失的列表容器闭合标签已补齐，标签检查从未闭合失败转为通过。安装目录 WCC 原生模块无法由终端加载，不将结构检查称作 WCC 编译通过。
+- PENDING：开发者工具实际重编译、连点最终写入/凭证验收；生产迁移、部署和普通用户必填开关切换。当前后端兼容模式仍允许无 Token 的旧请求。
+- REVIEW PASS：独立只读复核确认单个闭合标签位置及后续容器层级正确，验收记录未将静态检查表述为实际设备通过。
+
 ## S-TRACE：traceId 关联日志与持久化（2026-10-05）
 
 **状态：本地实现与边界验收 PASS，未发布。** 计划为 `docs/plans/2026-10-05-trace-id-correlated-logging.md`，使用/迁移方式见 `docs/trace-id-troubleshooting.md`。本轮保留既有前端、Feed、提交幂等与历史验收改动；没有提交、合并或 push。
@@ -2625,3 +2833,136 @@ Git 仅包含本轮 traceId/日志代码、测试、迁移与对应文档；混�
 原 IDE Java 17 进程 35560 停止，使用 Java 21 运行本轮构建包，9191 监听进程为 19684；日志确认 `Tomcat started on port 9191` 和 `Started Demo0Application`。匿名非空搜索 smoke：HTTP 200、Result.code=200、3 条结果、图片为空列表，响应回传 `X-Request-Id=image-batch-live-20261005`。没有复跑 LLM/Bot/MQ 写回或性能压测。
 
 运行包、PID、构建/启动日志与脱敏 HTTP 摘要在 `%TEMP%/quanta-images-release-20261005-214027`；应用日志继续按配置写入 `logs/demo0.log`。提交范围为 7 个生产文件、4 个测试文件和3份本任务文档；混合文档只暂存本轮条目，其他工作区修改保留。Git 提交及远端结果以本次交付回复与 Git 历史为准。
+
+## S-ADMIN-REPORT-TARGET：举报目标管理端原文读取（2026-10-07）
+
+**状态：定向测试、真实 HTTP 与浏览器验收 PASS。** 计划 `docs/plans/2026-10-07-admin-report-target-detail.md`。用户要求修复此前暂缓的举报原文读取问题、合理分派子 agent、禁止过度测试；后端实现和独立只读审查分别委派，前端及真实验收由主 agent 完成。
+
+新增 `/admin/content/detail/{contentId}`、`/admin/comment/detail/{commentId}`，均需 `CONTENT_READ_ADMIN`；按 ID 直读数据库，包含待审、驳回和软删，缺失返回成功 `data=null`。返回最小 VO 和状态/有序图片，不走用户端详情、浏览行为或治理写入。前端删除公开详情调用及评论分页扫描，错误区分不存在/权限/登录失效/可重试加载失败；评论原文和所属帖子独立显示，帖子失败不挡住评论。接口缺失的举报说明未恢复。
+
+| 验证 | 结果与证据 |
+|---|---|
+| 前端 RED → GREEN | 新增 3 项测试先在旧实现因公开路径、缺失错误状态、评论等待上下文而失败；实现后与 admin-recovery、admin-access 合计 17 项通过；最终 Vite 构建通过 |
+| 后端定向测试 | AdminReportTargetDetailServiceTest 2 项 + AdminMethodSecurityTests 7 项，共 9 项通过；无权限 403 断言临时改为 200 实际失败后恢复。图片排序收尾后仅重跑 2 项服务测试，编译通过 |
+| 真实原文读取 7 例 | 帖子 69 正常、37 待审、140 驳回、31 软删；评论 322 正常、7 待审、22 软删，HTTP 200/code200，逐条对照数据库原文、审核和删除状态一致 |
+| 真正不存在 2 例 | 两域 ID900000000000，HTTP200/code200/data=null |
+| 权限 4 例 | 真实运营管理账号无 CONTENT_READ_ADMIN，两域详情 HTTP403；无登录两域 HTTP401 |
+| 用户端可见性 2 例 | 同一审核账号访问公开帖子31（软删）、37（待审），仍 code400/无 data；未放宽公开查询 |
+| 收尾真实图片验证（同例复查） | 评论3详情 HTTP200，3张图片与数据库 ORDER BY sort 顺序完全一致 |
+| 浏览器 5175 → 9191 | 隔离超级管理员账号，帖子109和评论22的详情抽屉及处理弹窗均能显示软删原文；评论22的所属帖子45亦显示软删上下文。只查看并取消，无处置提交；最终重启后重新打开评论详情确认正常 |
+| 无浏览副作用 | 测试用户10011/10012/10013的浏览记录聚合在 HTTP 与浏览器前后相同：仅10013有2条，最新更新时间2026-10-07 10:41:28；未因管理读取增加或更新时间 |
+
+模拟故障边界仅在上述前端 3 项测试覆盖：缺失与502错误区别、重试恢复、帖子上下文延迟/504失败时评论仍显示；未做浏览器故障代理注入、全量 Maven、负载或完整业务回归。
+
+独立审查初轮发现两项 P2 已处理：帖子原因只在驳回且有值时标注“最近机审驳回原因”，避免已通过帖展示历史原因；评论新增管理图片专用排序方法，原用户侧图片方法不变。无 pom/CI/.gitignore 改动，保留工作区既有修改，未提交/推送。
+
+图片排序收尾采用 `ORDER BY sort ASC`，与已有帖子图片口径一致；不依赖当前业务库 `image_id` 与独立 submission 测试 schema `id` 的差异。最初加主键兜底时当前真实 HTTP 已通过，测试 schema 差异属于兼容性问题；最终移除该依赖并重新加载资源。浏览器故障模拟和 MQ 链路不是本轮验收范围。
+
+最终独立只读复审完成：无 P1/P2；权限、含软删读取、无浏览副作用、上下文失败不覆盖评论正文，以及两个收尾点均已复核。
+
+本地后端已加载最终代码，9191 PID37332；原用户5173会话未改动，5175保留举报详情验证页。脱敏证据为 `%TEMP%/quanta-report-target-e2e-results.json`、`quanta-report-final-smoke.json`、`quanta-permission-verification-20261007/report-admin-comment.jpg`；临时脚本凭据仅私下读取，未写入仓库/本文。
+
+
+## 2026-10-07 社区图文种子批次（157–206）
+
+- PASS：按用户授权新增 50 条待审图文，再通过真实管理员 `/admin/content/audit` 审核；专业（type=2）25、生活（type=1）25，已有认证用户 24–28 各 10 条。
+- PASS：30 条单图、16 条双图、4 条三图，共 74 个图片引用；12 张用户提供的校园/生活照片和 4 张网络真实摄影素材，6 张 AI 图仅保留备用。
+- PASS：50 条登录详情正文/作者/图片一致；两区当前 legacy 推荐接口以 pageSize=50 返回本批全部 25 条；当前运行发现会话协议未启用，不将其游标分页标为通过。未进行微信开发者工具或真机视觉验收。
+- PASS：200 个本批 Outbox 均 SENT；主题标签、搜索校准、Feed、通知 Inbox 各 50 SUCCESS。重跑导入后仍为 206 条总帖子、本批 200 个 Outbox，无重复内容或事件。
+- PASS：已有 156 条帖子的标题、正文、类型、作者和删除状态保持不变；原有非空头像不替换。头像最终使用网上真实图片，替换本批最初补上的 11 张生成头像；最终 URL 核验见 output/seed-20261007/verification.json。
+- PARTIAL：本批 50 次管理审核的成功业务审计日志未落库。当前 AdminAuditAspect 只记录失败，AdminContentServiceImpl.audit 未调用成功记录。已记录现存缺口，本数据任务未修改相关业务代码或伪造审计日志。
+- BLOCKED：执行时小程序真机配置的 ngrok 地址离线；开发者工具配置 DEVTOOLS_USE_REMOTE=false，使用正常运行的本地 9191 后端。
+- 本批执行、来源、回滚和验证清单：output/seed-20261007/manifest.json、sources.json、avatar-web-sources.json、verification.json。脚本均为一次性数据操作，采用先实现后定向验证档位，不修改产品契约、权限、审核状态机或 MQ 语义。
+
+
+## 2026-10-07 首页推荐图片与本地会话联调
+
+- PASS：FeedQueryServiceImpl 当前页只批量查询一次图片，推荐/热度共用装配返回 images 数组，无图为空数组。ContentServiceImplRecommendSceneTest 图片装配测试先 RED 后 GREEN，Maven compile 通过。
+- PASS：本地启用现有 discovery 协议并重启服务。真实 GET /content/recommend 的首屏/下一页各 5 条，同会话重试 ID 一致，下一页不重复，返回 READY 和会话游标。未清除旧曝光或改写帖子。
+- PASS：推荐和热度响应 images 都为数组，实际图片 URL 请求 HTTP 200；微信工具首页已显示真实单图和双图帖子。证据：../demo0-miniprogram/docs/verification/2026-10-07-home/recommend-http.json 与 home-recommend-images.png（从仓库根目录解析路径）。
+- PARTIAL：首页分类、热度、搜索与详情跳转已实际验证；关注页往返自动化出现 SDK timeout，未标通过。未进行新的真机验收，也未将本轮读链修复扩大为 MQ/全量回归。
+
+## S-RATE-MULTI — 2026-10-07 用户／IP／场景共享额度
+
+**PASS（实现及定向功能范围）**：现有 `@RateLimit + AOP + Redis Lua` 增加普通用户 IP 与场景共享额度，只标记发帖、回答、评论及回复、上传四个入口。旧用户 Key、尝试计数与 Bot 分档保留；新共享额度只在所有维度允许时增加，拒绝不占共享额度。正式开关默认关闭。
+
+| 验证层 | 实际结果 |
+|---|---|
+| Redis 原子性 | 10 项真实 Redis 检查通过：共享 IP/场景、拒绝不占共享额度、原因/TTL、窗口恢复、旧键兼容；两组各 20 次并发、额度 5，均恰好 5 次允许且共享计数为 5 |
+| IP 与配置 | 18 项通过：默认取连接来源、伪造头不生效、精确可信代理单个 X-Real-IP、重复/非法头回退、IPv4/IPv6 规范化与配置校验 |
+| AOP 与旧 Bot | 新 AOP 7 项、原 Bot 3 项通过；关闭/未标记/BOT 分支沿用旧 check，拒绝不执行后续业务，IP 上下文缺失按故障拒绝 |
+| 故障策略 | 4 项通过：模拟 Redis 故障的 fail-closed/fail-open、返回格式错误与缺失 IP；没有停止本机 Redis |
+| 真实 HTTP／DB／MQ | 3 项通过：真实 JWT/过滤器/授权，临时 MySQL、Redis、RabbitMQ；三账号同一来源、IP=2/场景=10 时第三次 HTTP/body 429；IP=-1/场景=2 时第三次仍 429。拒绝评论没有新增评论行或 Outbox，Retry-After 存在，IP 场景断言 >=1 |
+| 最终业务与复投 | 成功评论经真实 Dispatcher/RabbitMQ/审核消费者，Outbox SENT、Inbox SUCCESS、审核通过及公开列表可见。同一 eventId 经真实 RabbitMQ 再投一次，Inbox 仍一条、有效计数和 Outbox 不重复 |
+| 正常与权限边界 | 四个入口额度内 HTTP 操作通过；评论无 Token 为 401、未认证用户为 403，均不写评论/Outbox。云文本审核结论和 OSS 是受控替身 |
+
+执行环境：Windows/PowerShell，Java 21.0.8（项目 release 17）、Maven 3.9.11、Docker 29.6.1；Testcontainers 镜像 `mysql:8.0.43`、`redis:7.2-alpine`、`rabbitmq:3.13-alpine`，HTTP 随机端口。所有 Maven 命令串行；没有使用共享 9191/数据库/Redis 做刷请求或清库。
+
+在 `demo0/` 执行的完整定向命令：
+
+```powershell
+mvn "-Dtest=RateLimitRedisIntegrationTests,RateLimitServiceFailureTests,ClientIpResolverTests,RateLimitAspectBotLimitTest,RateLimitAspectMultiDimensionTests,RateLimitRuntimeIntegrationTests" test
+```
+
+退出码 0，45 项，失败/错误/跳过均 0，耗时 1 分 18 秒，完成时间 18:32:49 +08:00。随后仅修复测试隔离：延长显式 Outbox 调度间隔、每例初始化并清理临时 moderation.queue、按 eventId 精确验证复投。只重跑 `mvn "-Dtest=RateLimitRuntimeIntegrationTests" test`，退出码 0，3 项通过，耗时 1 分 10 秒，完成时间 18:39:47 +08:00；这是同一验收范围复跑，不累加为 48 个不同用例。
+
+TDD 证据：核心/IP 最小骨架出现预期失败；AOP/HTTP RED 命令退出码 1，共 12 项、5 个行为断言失败（新共享检查未调用／第三账号预期 429 实际 200），没有运行错误。早期编译错误已修复，不作为 RED 行为证据。
+
+人工变异抽查：临时测试副本把共享计数断言从 `2` 改为 `3`，仅执行关键 `userRejectionDoesNotConsumeSharedQuota`，Maven 退出码 1，恰好一项断言失败（expected 3/actual 2）。随后删除临时源码/编译类，重跑原方法退出码 0、1 项通过。未删除、跳过或放宽存量测试断言。
+
+证据文件位于被忽略的 `demo0/target/`（本地临时证据，`mvn clean` 会删除）：
+
+| 文件 | SHA-256 |
+|---|---|
+| `rate-green.log` | `A9CC1C86269DB14FBE7AE02EE540BF7171DBB1C0C6780077238C9FAF687AF47A` |
+| `rate-runtime-final.log` | `1DEB9CF5AFF77959714A1CD68625D309750E168FC17F8912F8F8EFE7AFDB56A2` |
+| `rate-mutation.log` | `5109EF1F48A9B7A970E57AC5CAC6B3F4210E83AC042CB3B65EFB50443AD4C1C9` |
+| `rate-restored.log` | `A0891D90BEFBDFD6DD3800A5F2489A4F806904CDE050143A6D6E87A945A36819` |
+
+独立审查：2026-10-08 完成，无 Critical／Important／Minor 发现。原审查 agent 因额度限制中断，收尾时补齐一次独立只读审查；复核四入口范围、IP 信任、Lua 原子扣减、默认关闭／旧 Bot 路径、failClosed 与 429 契约以及验收证据。审查未修改文件或重跑 Maven；核心/IP/运行验收并行分工，Maven 由主 agent 串行执行。
+
+**PENDING／未覆盖**：正式代理与线上流量、候选额度的容量/公平性、真实云审核/OSS 对象、上传被拒绝后的云对象数量、Redis Cluster、多层代理/CIDR、微信设备及全量 API/Bot 回归。人工 `.http` 案例已补充但没有执行，以上 HTTP 证据来自自动化随机端口验收；配置非法值直接调用生产校验，未另启动非法配置完整应用。旧 Bot 读限流故障策略由未改源码保持，未新增其 Redis 故障 HTTP 验收。
+
+启用入口：`RATE_LIMIT_MULTI_ENABLED=true`；可信代理仅填写服务实际连接来源，并要求代理覆盖单个 X-Real-IP；无法证明来源时，可把各场景 IP 额度设为 `-1`、先只启用场景总额度。额度 `0` 非法。修改配置后需重新加载应用，关闭开关恢复旧路径，共享 Key 自然过期。当前任务没有重启共享服务、启用正式环境、提交或推送；pom/CI/.gitignore 无本轮改动。
+
+实施约束、完整改动文件清单与回滚：`docs/plans/2026-10-07-multidimension-rate-limit.md`；总索引第 8 项已同步。
+
+
+### S-MY-ASSETS：个人内容四页图片展示投影（2026-10-08）
+
+**PASS（限定范围）**：用户授权仅补展示图片字段。三个个人列表在原分页查询后调用已有批量图片装配，浏览历史在原可见性过滤后补图；公开用户主页保持原投影。未改 SQL、鉴权、审核、分页口径、业务写入或图片存储。
+
+定向测试：ContentQueryServiceImplPersonalListTest 6、ContentQueryServiceImplSnapshotTest 5、ContentQueryServiceImplDetailCacheTest 2，合计 13 项通过、零失败/错误/跳过。新测试 RED 为 6 项中 5 项图片缺失断言失败，无运行错误。
+
+本地 Java 服务按原启动参数重新加载。DevTools 现有真实登录身份发起四个列表 GET（current=1,size=10），HTTP/业务均200，40行全部含images数组；有图条数分别为发布9、点赞5、收藏6、历史4。返回照片抽查HTTP200、128991bytes。脚本只GET，不输出或持久化token，不使用夹具替代服务端数据。证据：../demo0-miniprogram/docs/verification/2026-10-08-my-assets/runtime-list-api.json。
+
+独立只读复核无已确认回归。**PARTIAL**：四页原生截图API超时，正常往返原生自动化不稳定；生活双图尺寸为临时页面fixture（已恢复），不等同真实图片/真机整页验收。具体前端证据和边界见../demo0-miniprogram/docs/verification/2026-10-08-my-assets/README.md。没有执行真实点赞/收藏/清空历史写操作，未运行全量API/Bot回归、压测或发布。
+
+### S-USER-PAGES：公开用户主页图片展示投影（2026-10-08）
+
+**PASS（限定范围）**：用户追加授权将公开用户主页列表接入现有批量取图。仅 `pageUserPublicContents` 的展示投影开关改为 true；保持既有 SQL、权限、审核、分页和当前访问者的互动状态。此次授权更新了上节中公开列表保持旧投影的范围约束。
+
+新增公开列表测试 RED 为 images=null 断言失败（7项中1失败、0错误）；实现后 PersonalList 7、Snapshot 5、DetailCache 2 合计14项通过，零失败/错误/跳过。覆盖双图顺序、无图空数组、空列表跳过取图、访问者27与作者23不同、原分页元数据和单次批量查询。
+
+服务按原启动参数重新加载后，真实用户24公开列表 GET current=1,size=10 为HTTP/业务200；10行均含images数组、9行有图；返回照片GET为HTTP200、128991bytes。见 ../demo0-miniprogram/docs/verification/2026-10-08-user-pages/runtime-public-images.json。只GET、不输出或持久化token，没有修改图片数据。
+
+**PARTIAL（设备视觉）**：两页的原生导航、身份/编辑卡、头像及按钮尺寸已读取；后续有图用户的完整原生渲染读取超时，真机软键盘/选图/保存/认证提交流程未执行。验收与浏览器示例预览边界见对应README。未改pom/CI/.gitignore，未执行全量API/Bot回归、压测或发布。
+
+
+### S-BOT-MEMORY（2026-11-17）
+
+**隔离联调通过；真实向量与自动机审待复验。** 通过真实主站 HTTP、MySQL、Redis、RabbitMQ、Qdrant 和 DeepSeek 生成验证。测试账号与数据仅存在于独立本地栈。DashScope 向量探测和首轮同步均出现连接失败，改用本地确定性向量；阿里云文本机审 TLS 握手失败，待审评论通过现有管理员 HTTP 审核。普通用户接口确认待审不可见、人工过审后可见。
+
+| 场景 | 触发评论 → 回复 | 实际结果 |
+| --- | --- | --- |
+| 同帖辅修、转专业两分支 | 1409 → 1417；1410 → 1418 | 各自只返回所属分支的可见链；已过审、普通用户可见 |
+| 两条新评论回复 C8 | 1411 → 1419；1412 → 1420 | 冷查 8 次祖先 SQL、评论链耗时 31 ms；热查 1 次、18 ms；两条回复均过审可见。耗时含评论链接口其他查询，是单次观测 |
+| 保留 Redis 缓存并撤下 C5 | 1412 再读 | 保留 C6、C7、C8 与触发评论；热查仍为 1 次祖先 SQL |
+| 专业区回答 A / 撤下 A | 1413 → 1421；1431 → 无 | 未采纳的 A（1211）要求上传 PDF，回复挂 A 并过审可见；已采纳的 B（1212）没有进入该上下文。1431 的 Outbox 已 SENT 后撤下 A，消费时上下文失败，无生成、无提交 |
+| 跨帖引用（最终版） | 1432 → 1433 | 引用问题 1204 的采纳回答 `answer:1213`，未标注无关的 `answer:1212`；已过审可见 |
+| 缺本校事实；通用 Java | 1424 → 1427；1425 → 1428 | 本校问题说明未查到、建议核实；Java 正常答疑；均已过审可见 |
+| 取消采纳后即时回源 | 1429 → 1430 | Qdrant 仍有 3 点时回源已返回空，回复未引用 `answer:1213` 且人工过审可见；下一轮自动同步 `removed=1`，剩余 2 点 |
+
+新清单匿名返回 401，普通账号返回 403；BOT 账号验证主键游标翻页、非法类型与 51 个回源键拒绝，旧 `/bot/content/sync` 仍可分页。首轮只索引 2 条采纳人类回答、1 条规则；重复同步无变更。首次批量发送触及现有 Bot 回复频率上限，相关场景使用新的隔离测试评论单独完成。
+
+Python：`uv run ruff format --check src tests/unit`、`uv run ruff check src tests/unit`、`uv run pytest tests/unit -q` 均通过，274 项测试。Java：`mvn -o '-Dtest=BotCommentServiceImplTest,BotContentSyncServiceImplTest,BotKnowledgeSourceIntegrationTest' test`，18 项通过，零跳过，包含真实 MySQL。库存写入与删除采用隔离夹具；缓存损坏、Redis 故障与生成期间来源撤回用定向测试覆盖。模型评测集、Persona、Release、红队以及发布留待后续。

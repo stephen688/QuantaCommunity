@@ -45,6 +45,11 @@ public enum OutboxEventType {
     BOT_MENTION_REQUESTED("BOT_MENTION_REQUESTED"),
 
     /**
+     * 审核通过且可见的新帖事件，投递至 QuantaBot 新帖主动介入独立队列。
+     */
+    BOT_POST_PUBLISHED("BOT_POST_PUBLISHED"),
+
+    /**
      * 用户对帖子发生一次行为（赞/藏/评/浏览），请求画像消费者累加画像（D2）。
      */
     USER_BEHAVIOR_REQUESTED("USER_BEHAVIOR_REQUESTED"),
@@ -53,7 +58,10 @@ public enum OutboxEventType {
     CONTENT_TOPIC_TAG_REQUESTED("CONTENT_TOPIC_TAG_REQUESTED"),
 
     /** 主服务已持久化显式偏好，通知消费者重建用户当前画像。 */
-    USER_PROFILE_UPDATED("user.profile.updated");
+    USER_PROFILE_UPDATED("user.profile.updated"),
+
+    /** 账号状态已提交，异步同步 Redis 会话和封禁状态。 */
+    USER_ACCESS_SYNC_REQUESTED("USER_ACCESS_SYNC_REQUESTED");
 
 
 

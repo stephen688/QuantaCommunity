@@ -42,6 +42,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -96,6 +97,14 @@ class AdminMethodSecurityTests {
                         .header("authorization", "content-token"))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(get("/admin/content/detail/31")
+                        .header("authorization", "content-token"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/admin/comment/detail/501")
+                        .header("authorization", "content-token"))
+                .andExpect(status().isOk());
+
         mockMvc.perform(post("/admin/content/audit")
                         .header("authorization", "content-token")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -107,6 +116,22 @@ class AdminMethodSecurityTests {
                 .andExpect(status().isForbidden());
 
         verify(adminContentService, never()).deleteContent(1L);
+    }
+
+    @Test
+    void operationsAdminCannotReadContentDetailsWithoutContentReadPermission() throws Exception {
+        authenticateAs(
+                "operations-token",
+                Set.of(RoleConstants.USER, RoleConstants.OPERATIONS_ADMIN)
+        );
+
+        mockMvc.perform(get("/admin/content/detail/31")
+                        .header("authorization", "operations-token"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/admin/comment/detail/501")
+                        .header("authorization", "operations-token"))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -124,9 +149,28 @@ class AdminMethodSecurityTests {
                         .header("authorization", "operations-token"))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(post("/admin/user/unban/8")
+                        .header("authorization", "operations-token"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/admin/user/8/access-sync")
+                        .header("authorization", "operations-token"))
+                .andExpect(status().isOk());
+
         mockMvc.perform(get("/admin/identityExam/page")
                         .header("authorization", "operations-token"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void accountSyncResultsRequireUserBanPermission() throws Exception {
+        authenticateAs("user-token", Set.of(RoleConstants.USER));
+        authenticateAs("content-token", Set.of(RoleConstants.USER, RoleConstants.CONTENT_AUDITOR));
+        for (String token : List.of("user-token", "content-token")) {
+            mockMvc.perform(get("/admin/user/8/access-sync").header("authorization", token))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(get("/admin/user/8/access-sync")).andExpect(status().isUnauthorized());
     }
 
     @Test

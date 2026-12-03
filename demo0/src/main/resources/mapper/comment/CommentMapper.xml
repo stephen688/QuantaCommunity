@@ -233,4 +233,28 @@
               #{id}
           </foreach>
     </select>
+    <select id="selectBotVisibleCommentsForPost" resultType="com.quanta.demo0.comment.entity.ContentComment">
+        SELECT c.comment_id AS commentId, c.user_id AS userId, c.content,
+               c.reply_user_id AS replyUserId
+        FROM tb_content_comment c
+        <if test="contentType == 2">
+            INNER JOIN tb_question_answer a ON a.answer_id = c.answer_id
+                AND a.question_id = c.content_id AND a.is_deleted = 0 AND a.audit_status = 1
+        </if>
+        WHERE c.content_id = #{postId} AND c.is_deleted = 0 AND c.audit_status = 1
+    </select>
+
+    <sql id="botRootCommentHistory">
+        FROM tb_content_comment
+        WHERE content_id = #{contentId} AND user_id = #{botUserId}
+          AND parent_id IS NULL AND answer_id IS NULL
+    </sql>
+
+    <select id="countBotRootCommentsByContentId" resultType="long">
+        SELECT COUNT(*) <include refid="botRootCommentHistory"/>
+    </select>
+
+    <select id="countBotRootCommentsByContentIdForUpdate" resultType="long" useCache="false" flushCache="true">
+        SELECT COUNT(*) <include refid="botRootCommentHistory"/> FOR UPDATE
+    </select>
 </mapper>

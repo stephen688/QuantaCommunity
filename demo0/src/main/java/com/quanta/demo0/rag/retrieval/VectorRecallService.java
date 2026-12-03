@@ -89,6 +89,17 @@ public class VectorRecallService {
      * 如果向量搜索失败或无结果，返回空列表
      */
     public List<RagCandidate> recall(String query, Integer contentType, int topK) {
+        return recall(query, contentType != null ? "contentType ==" + contentType : null, topK, false);
+    }
+
+    /** 专业区仅召回答案向量，超取补偿未采纳和后续回源失效的候选损耗。 */
+    public List<RagCandidate> recallAcceptedAnswers(String query, int topK) {
+        int recallSize = Math.min(25, Math.max(Math.min(topK, 25) * 4, 20));
+        return recall(query, "docKind == 'ANSWER' && contentType == 2", recallSize, true);
+    }
+
+    /** 构建带过滤条件的向量请求，并复用分块转候选逻辑。 */
+    private List<RagCandidate> recall(String query, String filter, int topK, boolean experienceSearch) {
         //1. 参数校验
         if (query == null || query.trim().isEmpty()) {
             log.warn(" query 不能为空");
@@ -104,7 +115,7 @@ public class VectorRecallService {
             SearchRequest searchRequest = SearchRequest.builder()
                     .query(query) // 用户输入的原始查询文本，SimpleVectorStore 内部会自动向量化
                     .topK(topK)// 召回数量
-                    .filterExpression(contentType != null ? "contentType ==" + contentType : null) // contentType 过滤表达式
+                    .filterExpression(filter)
                     .build();
 
             //3. 执行向量搜索
@@ -196,6 +207,9 @@ public class VectorRecallService {
             return aggregated;
 
         } catch (Exception e) {
+            if (experienceSearch) {
+                throw new IllegalStateException("已采纳回答的向量召回失败", e);
+            }
             log.error("向量召回失败，返回空列表", e);
             return List.of();
         }

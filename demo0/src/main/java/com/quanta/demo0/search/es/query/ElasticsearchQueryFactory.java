@@ -46,6 +46,11 @@ public class ElasticsearchQueryFactory {
      * 已按此折算最大页码）。
      */
     public SearchRequest contentSearch(String keyword, Integer contentType, int from, int size) {
+        return contentSearch(keyword, contentType, from, size, null);
+    }
+
+    /** 在分页前执行完整结果排序，Web 的显式排序用内容 ID 稳定处理并列。 */
+    public SearchRequest contentSearch(String keyword, Integer contentType, int from, int size, String orderBy) {
         BoolQuery.Builder boolQuery = new BoolQuery.Builder()
                 .must(multiMatch(keyword, "title", "content"))
                 .filter(termQuery("isDeleted", 0))
@@ -54,18 +59,26 @@ public class ElasticsearchQueryFactory {
             boolQuery.filter(termQuery("contentType", contentType));
         }
         // 高亮契约：命中片段包 <em></em> 返回，前端负责把标签渲染成样式。
-        return SearchRequest.of(builder -> builder
+        SearchRequest.Builder request = new SearchRequest.Builder()
                 .index(CONTENT_INDEX_NAME)
                 .query(boolQuery.build()._toQuery())
                 .from(from)
                 .size(size)
-                .sort(sort -> sort.field(field -> field.field("_score").order(SortOrder.Desc)))
-                .sort(sort -> sort.field(field -> field.field("createTime").order(SortOrder.Desc)))
                 .highlight(highlight -> highlight
                         .preTags("<em>")
                         .postTags("</em>")
                         .fields("title", field -> field)
-                        .fields("content", field -> field)));
+                        .fields("content", field -> field));
+        if ("hot".equals(orderBy)) {
+            request.sort(sort -> sort.field(field -> field.field("liked").order(SortOrder.Desc)));
+        } else if (!"latest".equals(orderBy)) {
+            request.sort(sort -> sort.field(field -> field.field("_score").order(SortOrder.Desc)));
+        }
+        request.sort(sort -> sort.field(field -> field.field("createTime").order(SortOrder.Desc)));
+        if (orderBy != null) {
+            request.sort(sort -> sort.field(field -> field.field("contentId").order(SortOrder.Desc)));
+        }
+        return request.build();
     }
 
     /**
@@ -75,11 +88,23 @@ public class ElasticsearchQueryFactory {
      * （RAG/回答搜索）要的是"最相关的 N 条"，不是第 X 页。
      */
     public SearchRequest answerSearch(String keyword, int topK) {
-        BoolQuery boolQuery = new BoolQuery.Builder()
+        return answerSearch(keyword, topK, false);
+    }
+
+    /** 召回可见且在 ES 中标记为已采纳的回答。 */
+    public SearchRequest acceptedAnswerSearch(String keyword, int topK) {
+        return answerSearch(keyword, topK, true);
+    }
+
+    private SearchRequest answerSearch(String keyword, int topK, boolean acceptedOnly) {
+        BoolQuery.Builder filters = new BoolQuery.Builder()
                 .must(multiMatch(keyword, "questionTitle", "answerContent"))
                 .filter(termQuery("isDeleted", 0))
-                .filter(termQuery("auditStatus", 1))
-                .build();
+                .filter(termQuery("auditStatus", 1));
+        if (acceptedOnly) {
+            filters.filter(termQuery("isAccepted", 1));
+        }
+        BoolQuery boolQuery = filters.build();
         return SearchRequest.of(builder -> builder
                 .index(ANSWER_INDEX_NAME)
                 .query(boolQuery._toQuery())

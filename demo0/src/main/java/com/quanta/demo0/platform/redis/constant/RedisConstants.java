@@ -71,6 +71,8 @@ public class RedisConstants {
 
     //封禁状态
      public static final String USER_BANNED_KEY = "user:banned:";
+     /** 用户账号同步 Lua 最近应用的 Outbox 主键。 */
+     public static final String USER_ACCESS_SYNC_SEQUENCE_KEY = "user:access-sync:sequence:";
 
     /**
      * 搜索热门发现聚合缓存 Key
@@ -83,6 +85,7 @@ public class RedisConstants {
      * 帖子详情共享快照缓存 Key 前缀，格式：content:detail:{contentId}。
      */
     public static final String CONTENT_DETAIL_KEY = "content:detail:";
+    public static final String CONTENT_DETAIL_LEASE_KEY = "content:detail:lease:";
 
     /**
      * 用户粉丝排行 ZSET Key

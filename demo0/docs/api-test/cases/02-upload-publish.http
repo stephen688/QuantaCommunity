@@ -240,3 +240,9 @@ Content-Type: application/json
     client.assert(response.status === 401);
   });
 %}
+
+### S-RATE-MULTI 入口说明（仅隔离联调环境）
+# 原有上传／发帖用例可在 RATE_LIMIT_MULTI_ENABLED=true 时各执行一次验证额度内成功。
+# 接口和 Token 请求头不变。新维度默认关闭，额度为联调候选，不代表容量结论。
+# 多账号 IP／场景共享的最小用例见 04-write.http 文件末尾。
+# 自动化入口覆盖与数据库／事件链验收：RateLimitRuntimeIntegrationTests。

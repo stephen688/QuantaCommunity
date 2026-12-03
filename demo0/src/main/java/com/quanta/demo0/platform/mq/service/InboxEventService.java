@@ -1,6 +1,7 @@
 package com.quanta.demo0.platform.mq.service;
 
 import com.quanta.demo0.platform.mq.enums.InboxAcquireResult;
+import com.quanta.demo0.platform.mq.entity.InboxEvent;
 import com.quanta.demo0.comment.mq.message.BotMentionMessage;
 import com.quanta.demo0.content.mq.message.ContentTopicTagMessage;
 import com.quanta.demo0.feed.mq.message.FeedDeleteMessage;
@@ -12,10 +13,14 @@ import com.quanta.demo0.moderation.mq.message.ModerationTaskMessage;
 import com.quanta.demo0.notification.mq.message.NotificationEventMessage;
 import com.quanta.demo0.platform.mq.message.OutboxRoute;
 import com.quanta.demo0.search.mq.message.SearchReconcileMessage;
+import com.quanta.demo0.user.mq.message.UserAccessSyncMessage;
 
 import java.time.LocalDateTime;
 
 public interface InboxEventService {
+
+    /** 查询指定消费者的处理记录，未消费时返回 null。 */
+    InboxEvent find(String consumerName, String eventId);
 
     /**
      * 尝试登记并抢占审核消息。
@@ -63,6 +68,8 @@ public interface InboxEventService {
     /** 显式画像消费，仅使用事件用户标识，不依赖 HTTP 上下文。 */
     InboxAcquireResult acquire(String consumerName, String instanceId, ProfileReconcileMessage message);
 
+    /** 登记并抢占账号同步事件。 */
+    InboxAcquireResult acquire(String consumerName, String instanceId, UserAccessSyncMessage message);
 
 
     /**

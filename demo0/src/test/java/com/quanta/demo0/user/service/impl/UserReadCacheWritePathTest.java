@@ -22,6 +22,9 @@ import com.quanta.demo0.platform.security.model.AuthenticationSnapshot;
 import com.quanta.demo0.platform.security.service.AuthenticationSnapshotCache;
 import com.quanta.demo0.platform.security.service.impl.AuthenticationSnapshotCacheImpl;
 import com.quanta.demo0.platform.audit.service.AdminAuditRecorder;
+import com.quanta.demo0.platform.mq.entity.OutboxEvent;
+import com.quanta.demo0.platform.mq.service.OutboxEventService;
+import com.quanta.demo0.user.mq.producer.UserAccessSyncProducer;
 import com.quanta.demo0.identity.service.impl.IdentityExamServiceImpl;
 import com.quanta.demo0.search.service.TrendingCacheInvalidator;
 import com.quanta.demo0.user.service.AdminUserService;
@@ -52,6 +55,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.quanta.demo0.platform.redis.constant.RedisConstants.LOGIN_USER_KEY;
+import static com.quanta.demo0.platform.redis.constant.RedisConstants.USER_BANNED_KEY;
+import static com.quanta.demo0.platform.redis.constant.RedisConstants.USER_FOLLOWER_RANK_KEY;
 import static com.quanta.demo0.platform.redis.constant.RedisConstants.SECURITY_VERIFIED_KEY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -424,7 +430,8 @@ class UserReadCacheWritePathTest {
         AdminUserServiceImpl service = adminUserService();
         User oldUser = User.builder().id(USER_ID).accountStatus(0).build();
         User newUser = User.builder().id(USER_ID).accountStatus(1).build();
-        when(userMapper.getById(USER_ID)).thenReturn(oldUser, oldUser, newUser);
+        when(userMapper.getByIdForUpdate(USER_ID)).thenReturn(oldUser);
+        when(userMapper.getById(USER_ID)).thenReturn(oldUser, newUser);
         when(identityMapper.getUserAuthByUserId(USER_ID)).thenReturn(
                 UserAuth.builder().userId(USER_ID).auditStatus(1).build(),
                 UserAuth.builder().userId(USER_ID).auditStatus(1).build(),
@@ -452,7 +459,8 @@ class UserReadCacheWritePathTest {
         AdminUserServiceImpl service = adminUserService();
         User oldUser = User.builder().id(USER_ID).accountStatus(1).build();
         User newUser = User.builder().id(USER_ID).accountStatus(0).build();
-        when(userMapper.getById(USER_ID)).thenReturn(oldUser, oldUser, newUser);
+        when(userMapper.getByIdForUpdate(USER_ID)).thenReturn(oldUser);
+        when(userMapper.getById(USER_ID)).thenReturn(oldUser, newUser);
         when(identityMapper.getUserAuthByUserId(USER_ID)).thenReturn(
                 UserAuth.builder().userId(USER_ID).auditStatus(1).build(),
                 UserAuth.builder().userId(USER_ID).auditStatus(1).build(),
@@ -479,6 +487,7 @@ class UserReadCacheWritePathTest {
     void banUserFailureDoesNotEvictAnyUserCache() {
         AdminUserServiceImpl service = adminUserService();
         User oldUser = User.builder().id(USER_ID).accountStatus(0).build();
+        when(userMapper.getByIdForUpdate(USER_ID)).thenReturn(oldUser);
         when(userMapper.getById(USER_ID)).thenReturn(oldUser, oldUser);
         when(identityMapper.getUserAuthByUserId(USER_ID)).thenReturn(
                 UserAuth.builder().userId(USER_ID).auditStatus(1).build());
@@ -500,6 +509,7 @@ class UserReadCacheWritePathTest {
     void banUserRollbackKeepsAllUserCaches() {
         AdminUserServiceImpl service = adminUserService();
         User oldUser = User.builder().id(USER_ID).accountStatus(0).build();
+        when(userMapper.getByIdForUpdate(USER_ID)).thenReturn(oldUser);
         when(userMapper.getById(USER_ID)).thenReturn(oldUser, oldUser);
         UserAuth oldAuth = UserAuth.builder().userId(USER_ID).auditStatus(1).build();
         when(identityMapper.getUserAuthByUserId(USER_ID)).thenReturn(oldAuth, oldAuth);
@@ -519,6 +529,26 @@ class UserReadCacheWritePathTest {
         assertEquals(oldProfile, authorProfileCache.get(USER_ID));
         assertEquals(oldSnapshot, authenticationCache.get(USER_ID, false));
         verify(redisTemplate, never()).delete(SECURITY_VERIFIED_KEY + USER_ID);
+        verify(redisTemplate, never()).delete(LOGIN_USER_KEY + USER_ID);
+        verify(redisTemplate.opsForValue(), never()).set(
+                USER_BANNED_KEY + USER_ID, "1");
+        verify(redisTemplate.opsForZSet(), never()).remove(
+                USER_FOLLOWER_RANK_KEY, USER_ID.toString());
+    }
+
+    @Test
+    void failedUnbanAuditDoesNotClearTheExistingRedisBan() {
+        var service = adminUserService();
+        var audit = (AdminAuditRecorder) ReflectionTestUtils.getField(service, "adminAuditRecorder");
+        when(userMapper.getByIdForUpdate(USER_ID)).thenReturn(User.builder().id(USER_ID).accountStatus(1).build());
+        when(userMapper.updateById(any(User.class))).thenReturn(1);
+        doThrow(new IllegalStateException("audit write failed")).when(audit)
+                .recordSuccess(anyString(), anyString(), anyString(), anyString(), anyString());
+        beginTransaction();
+        assertThrows(IllegalStateException.class, () -> service.unbanUser(USER_ID));
+        rollback();
+
+        verify(redisTemplate, never()).delete(USER_BANNED_KEY + USER_ID);
     }
 
     private UserProfileServiceImpl userProfileService() {
@@ -572,7 +602,13 @@ class UserReadCacheWritePathTest {
     private AdminUserServiceImpl adminUserService() {
         AdminUserServiceImpl service = new AdminUserServiceImpl();
         ReflectionTestUtils.setField(service, "userMapper", userMapper);
-        ReflectionTestUtils.setField(service, "stringRedisTemplate", redisTemplate);
+        UserAccessSyncProducer producer = mock(UserAccessSyncProducer.class);
+        OutboxEventService outbox = mock(OutboxEventService.class);
+        when(producer.enqueue(org.mockito.ArgumentMatchers.eq(USER_ID), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn("account-sync");
+        when(outbox.findByEventId("account-sync")).thenReturn(OutboxEvent.builder().id(1L).build());
+        ReflectionTestUtils.setField(service, "userAccessSyncProducer", producer);
+        ReflectionTestUtils.setField(service, "outboxEvents", outbox);
         ReflectionTestUtils.setField(service, "adminAuditRecorder", mock(AdminAuditRecorder.class));
         ReflectionTestUtils.setField(service, "userReadCacheInvalidator", invalidator);
         ReflectionTestUtils.setField(service, "trendingCacheInvalidator", mock(TrendingCacheInvalidator.class));

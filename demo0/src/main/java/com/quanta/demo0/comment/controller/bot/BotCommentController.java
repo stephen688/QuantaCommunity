@@ -4,6 +4,7 @@ import com.quanta.demo0.platform.security.annotation.RateLimit;
 import com.quanta.demo0.comment.vo.BotCommentChainVO;
 import com.quanta.demo0.comment.vo.BotCommentHistoryVO;
 import com.quanta.demo0.comment.vo.BotCommentTreeVO;
+import com.quanta.demo0.comment.vo.BotPostContextVO;
 import com.quanta.demo0.platform.common.result.Result;
 import com.quanta.demo0.comment.service.BotCommentService;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class BotCommentController {
 
     private final BotCommentService botCommentService;
+
+    /** 供新帖定时复检使用，独立于评论点名入口的读配额。 */
+    @GetMapping("/post-context")
+    @PreAuthorize("hasRole('BOT')")
+    @RateLimit(scene = "bot-post-read", limit = 60, windowSeconds = 60, failClosed = false)
+    public Result<BotPostContextVO> postContext(@RequestParam Long postId) {
+        return Result.success(botCommentService.getPostContext(postId));
+    }
 
     // 三个接口共用 "bot-read" 限流场景：BOT 角色 120 次/分钟（botLimit 缺省 -1 不生效时
     // bot 与普通用户同档，这里 scene 本身只挂在 bot 前缀下，120 即 bot 专属配额）。

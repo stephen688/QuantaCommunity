@@ -22,6 +22,7 @@ import com.quanta.demo0.search.mq.producer.SearchEventProducer;
 import com.quanta.demo0.platform.common.result.PageResult;
 import com.quanta.demo0.platform.audit.service.AdminAuditRecorder;
 import com.quanta.demo0.comment.service.AdminCommentService;
+import com.quanta.demo0.comment.vo.AdminCommentDetailVO;
 import com.quanta.demo0.comment.service.CommentAuditService;
 import com.quanta.demo0.content.service.ContentDetailCacheInvalidator;
 import lombok.extern.slf4j.Slf4j;
@@ -93,6 +94,41 @@ public class AdminCommentServiceImpl implements AdminCommentService {
 
     @Autowired
     private AdminAuditRecorder adminAuditRecorder;
+
+    /**
+     * 读取管理端评论事实详情。
+     *
+     * <p>按 ID 直查评论表并单独读取图片，保留待审、驳回和软删除行。
+     * 该方法不调用用户端可见性查询，也不触发浏览历史或治理副作用。</p>
+     *
+     * @param commentId 评论 ID
+     * @return 管理端详情；评论不存在时返回 null
+     */
+    @Override
+    public AdminCommentDetailVO getAdminDetail(Long commentId) {
+        ContentComment comment = commentMapper.selectAdminDetailById(commentId);
+        if (comment == null) {
+            return null;
+        }
+        return AdminCommentDetailVO.builder()
+                .commentId(comment.getCommentId())
+                .contentId(comment.getContentId())
+                .answerId(comment.getAnswerId())
+                .parentId(comment.getParentId())
+                .replyCommentId(comment.getReplyCommentId())
+                .replyUserId(comment.getReplyUserId())
+                .userId(comment.getUserId())
+                .content(comment.getContent())
+                .auditStatus(comment.getAuditStatus())
+                .rejectReason(comment.getRejectReason())
+                .auditTime(comment.getAuditTime())
+                .auditUserId(comment.getAuditUserId())
+                .isDeleted(comment.getIsDeleted())
+                .createTime(comment.getCreateTime())
+                .updateTime(comment.getUpdateTime())
+                .imageUrls(commentMapper.selectAdminImagesByCommentId(commentId))
+                .build();
+    }
 
     /**
      * 分页查询评论列表

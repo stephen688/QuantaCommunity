@@ -10,6 +10,7 @@ import com.quanta.demo0.interaction.dto.CommentReportQueryDTO;
 import com.quanta.demo0.platform.common.result.PageResult;
 import com.quanta.demo0.platform.common.result.Result;
 import com.quanta.demo0.comment.service.AdminCommentService;
+import com.quanta.demo0.comment.vo.AdminCommentDetailVO;
 import com.quanta.demo0.interaction.service.ReportGovernanceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,6 +71,21 @@ public class AdminCommentController {
         log.info("管理端分页查询评论，查询条件：{}", query);
         PageResult pageResult = adminCommentService.pageQuery(query);
         return Result.success(pageResult);
+    }
+
+    /**
+     * 按 ID 读取评论事实详情，供举报处理查看原文。
+     *
+     * <p>该接口允许返回待审、驳回和软删除记录；不存在时 data 为 null，
+     * 不调用用户端可见性查询，也不触发浏览历史或治理副作用。</p>
+     *
+     * @param commentId 评论 ID
+     * @return 管理端评论详情或 null
+     */
+    @PreAuthorize("hasAuthority('" + PermissionConstants.CONTENT_READ_ADMIN + "')")
+    @GetMapping("/detail/{commentId}")
+    public Result<AdminCommentDetailVO> detail(@PathVariable Long commentId) {
+        return Result.success(adminCommentService.getAdminDetail(commentId));
     }
 
 

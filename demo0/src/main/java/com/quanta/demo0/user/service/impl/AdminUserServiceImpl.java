@@ -4,7 +4,13 @@ import com.quanta.demo0.search.service.TrendingCacheInvalidator;
 import com.github.pagehelper.Page;
 import com.github.pagehelper.PageHelper;
 import com.quanta.demo0.platform.audit.constant.AdminAuditActionConstants;
-import com.quanta.demo0.platform.redis.constant.RedisConstants;
+import com.quanta.demo0.platform.mq.service.OutboxEventService;
+import com.quanta.demo0.platform.mq.service.InboxEventService;
+import com.quanta.demo0.platform.mq.enums.InboxEventStatus;
+import com.quanta.demo0.platform.mq.enums.OutboxEventStatus;
+import com.quanta.demo0.user.mq.consumer.UserAccessSyncConsumer;
+import com.quanta.demo0.user.mq.producer.UserAccessSyncProducer;
+import com.quanta.demo0.user.vo.UserAccessSyncVO;
 import com.quanta.demo0.user.dto.UserAdminQueryDTO;
 import com.quanta.demo0.user.entity.User;
 import com.quanta.demo0.platform.common.exception.NoFoundException;
@@ -16,13 +22,11 @@ import com.quanta.demo0.user.service.UserReadCacheInvalidator;
 import com.quanta.demo0.user.vo.AdminUserDetailVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
-import static com.quanta.demo0.platform.redis.constant.RedisConstants.LOGIN_USER_KEY;
 
 /**
  * 管理端用户服务实现类。
@@ -34,7 +38,7 @@ import static com.quanta.demo0.platform.redis.constant.RedisConstants.LOGIN_USER
  *
  * 设计说明：
  * - 读操作以 Mapper 直查数据库为主，保证管理端数据实时性；
- * - 状态变更后配合 Redis 登录缓存处理，确保账号管控即时生效。
+ * - 账号状态、成功审计与 Redis 同步任务同事务提交。
  */
 @Slf4j
 @Service
@@ -43,7 +47,13 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Autowired
     private UserMapper userMapper;
     @Autowired
-    private StringRedisTemplate stringRedisTemplate;
+    private UserAccessSyncProducer userAccessSyncProducer;
+
+    @Autowired
+    private OutboxEventService outboxEvents;
+
+    @Autowired
+    private InboxEventService inboxEvents;
 
 
     @Autowired
@@ -106,107 +116,58 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .build();
     }
 
-    /**
-     * 封禁用户
-     * 执行流程：
-     * 1. 校验用户是否存在
-     * 2. 更新 account_status = 1（封禁）
-     * 3. 删除 Redis 中的登录态（强制下线）
-     * 为什么能做到强制下线？因为用户登录时会在 Redis 中存储一个 token，封禁后删除这个 token，用户再次请求时会发现 token 无效，从而无法继续使用系统。
-     * @param userId 用户 ID
-     */
+    /** 事务内登记封禁，Redis 同步由消费者在提交后执行。 */
     @Transactional
     @Override
-    public void banUser(Long userId) {
-        // 校验用户是否存在
+    public UserAccessSyncVO banUser(Long userId) {
+        return changeAccountStatus(userId, 1, AdminAuditActionConstants.USER_BAN, "account-ban");
+    }
+
+    /** 事务内登记解封，Redis 同步由消费者在提交后执行。 */
+    @Transactional
+    @Override
+    public UserAccessSyncVO unbanUser(Long userId) {
+        return changeAccountStatus(userId, 0, AdminAuditActionConstants.USER_UNBAN, "account-unban");
+    }
+
+    /** 按同一个 MySQL 快照读取用户、最新 Outbox 和消费结果。 */
+    @Override
+    @Transactional(readOnly = true)
+    public UserAccessSyncVO getAccessSync(Long userId) {
         User user = userMapper.getById(userId);
+        if (user == null) throw new NoFoundException("用户不存在");
+        var event = outboxEvents.findLatestUserAccessSync(userId);
+        if (event == null) return new UserAccessSyncVO(null, null, user.getAccountStatus(), UserAccessSyncVO.Status.NONE);
+        var inbox = inboxEvents.find(UserAccessSyncConsumer.CONSUMER_NAME, event.getEventId());
+        String consumed = inbox == null ? null : inbox.getStatus();
+        UserAccessSyncVO.Status status = UserAccessSyncVO.Status.SYNCING;
+        if (InboxEventStatus.SUCCESS.getCode().equals(consumed)) {
+            status = UserAccessSyncVO.Status.APPLIED;
+        } else if (InboxEventStatus.DEAD.getCode().equals(consumed)
+                || OutboxEventStatus.DEAD.getCode().equals(event.getStatus())) {
+            status = UserAccessSyncVO.Status.FAILED;
+        }
+        return new UserAccessSyncVO(event.getEventId(), event.getId().toString(), user.getAccountStatus(), status);
+    }
+
+    /** 持账号行锁写状态、审计和 Outbox，让事件主键顺序与同用户的操作顺序一致。 */
+    private UserAccessSyncVO changeAccountStatus(Long userId, int status, String action, String reason) {
+        User user = userMapper.getByIdForUpdate(userId);
         if (user == null) {
             throw new NoFoundException("用户不存在");
         }
 
-        // 更新账号状态为封禁
-        User updateUser = new User();
-        updateUser.setId(userId);
-        updateUser.setAccountStatus(1);
-        updateUser.setUpdateTime(LocalDateTime.now());
-        userMapper.updateById(updateUser);
-        userReadCacheInvalidator.evictAllAfterCommit(userId);
-
-        // 删除 Redis 登录态，强制下线
-        String loginKey = LOGIN_USER_KEY + userId;
-        stringRedisTemplate.delete(loginKey);
-
-
-        // 写入封禁标记到 Redis（拦截器优先读此 key）
-        String bannedKey = RedisConstants.USER_BANNED_KEY + userId;
-        stringRedisTemplate.opsForValue().set(bannedKey, "1");
-
-        log.info("封禁用户成功，userId={}", userId);
-
-
-        //审计记录成功
-        adminAuditRecorder.recordSuccess(
-                AdminAuditActionConstants.USER_BAN,
-                "USER",
-                String.valueOf(userId),
-                "accountStatus=" + user.getAccountStatus(),
-                "accountStatus=1"
-        );
-
-
-
-        // 从粉丝排行 ZSET 中移除
-        stringRedisTemplate.opsForZSet().remove(RedisConstants.USER_FOLLOWER_RANK_KEY, userId.toString());
-
-        trendingCacheInvalidator.evictAfterCommit("account-ban");
-
-        log.info("封禁用户成功，userId={}", userId);
-    }
-
-    /**
-     * 解封用户
-     * 执行流程：
-     * 1. 校验用户是否存在
-     * 2. 更新 account_status = 0（正常）
-     *
-     * @param userId
-     */
-    @Transactional
-    @Override
-    public void unbanUser(Long userId) {
-        // 校验用户是否存在
-        User user = userMapper.getById(userId);
-        if (user == null) {
-            throw new NoFoundException("用户不存在");
+        User updateUser = User.builder().id(userId).accountStatus(status).updateTime(LocalDateTime.now()).build();
+        if (userMapper.updateById(updateUser) != 1) {
+            throw new IllegalStateException("账号状态更新失败");
         }
-
-        // 更新账号状态为正常
-        User updateUser = new User();
-        updateUser.setId(userId);
-        updateUser.setAccountStatus(0);
-        updateUser.setUpdateTime(LocalDateTime.now());
-        userMapper.updateById(updateUser);
+        adminAuditRecorder.recordSuccess(action, "USER", String.valueOf(userId),
+                "accountStatus=" + user.getAccountStatus(), "accountStatus=" + status);
+        String eventId = userAccessSyncProducer.enqueue(userId, user.getAccountStatus(), status);
+        var event = outboxEvents.findByEventId(eventId);
+        if (event == null) throw new IllegalStateException("账号同步事件未登记");
         userReadCacheInvalidator.evictAllAfterCommit(userId);
-
-
-       // 清除封禁标记
-        String bannedKey = RedisConstants.USER_BANNED_KEY + userId;
-        stringRedisTemplate.delete(bannedKey);
-
-
-        log.info("解封用户成功，userId={}", userId);
-
-        //审计记录解封成功
-        adminAuditRecorder.recordSuccess(
-                AdminAuditActionConstants.USER_UNBAN,
-                "USER",
-                String.valueOf(userId),
-                "accountStatus=" + user.getAccountStatus(),
-                "accountStatus=0"
-        );
-
-        trendingCacheInvalidator.evictAfterCommit("account-unban");
-
+        trendingCacheInvalidator.evictAfterCommit(reason);
+        return new UserAccessSyncVO(eventId, event.getId().toString(), status, UserAccessSyncVO.Status.SYNCING);
     }
-
 }

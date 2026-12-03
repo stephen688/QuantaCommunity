@@ -93,6 +93,27 @@ CREATE TABLE IF NOT EXISTS tb_user_follow (
     UNIQUE KEY uk_tb_user_follow (user_id, follow_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS tb_content_comment (
+    comment_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    content_id BIGINT NOT NULL,
+    is_deleted INT NOT NULL DEFAULT 0,
+    update_time DATETIME NULL,
+    KEY idx_runtime_comment_content (content_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tb_comment_image (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    comment_id BIGINT NOT NULL,
+    image_url VARCHAR(1000) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tb_comment_like (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    comment_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    UNIQUE KEY uk_runtime_comment_like (comment_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS tb_browse_history (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     user_id BIGINT NOT NULL,
@@ -133,6 +154,7 @@ CREATE TABLE IF NOT EXISTS tb_bot_policy_doc (
 CREATE TABLE IF NOT EXISTS tb_outbox_event (
     id BIGINT NOT NULL AUTO_INCREMENT,
     event_id CHAR(36) NOT NULL,
+    trace_id VARCHAR(64) NULL,
     event_type VARCHAR(64) NOT NULL,
     aggregate_type VARCHAR(64) NOT NULL,
     aggregate_id BIGINT NOT NULL,

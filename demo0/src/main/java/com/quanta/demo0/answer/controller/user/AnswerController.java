@@ -54,9 +54,11 @@ public class AnswerController {
     @RateLimit(
             scene = "answer-publish",
             limit = 10,
-            windowSeconds = 60
+            windowSeconds = 60,
+            multiDimension = true,
+            botLimit = 6
     )
-    @PreAuthorize("hasRole('" + RoleConstants.VERIFIED_USER + "')")
+    @PreAuthorize("hasRole('" + RoleConstants.VERIFIED_USER + "') or hasRole('" + RoleConstants.BOT + "')")
     @PostMapping("/publish")
     public Result<AnswerVO> publishAnswer(
             @RequestBody AnswerDTO answerDTO,

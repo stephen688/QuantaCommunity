@@ -90,6 +90,12 @@ public class AnswerDocumentMapper {
         return client.search(queryFactory.answerSearch(keyword, topK), Map.class);
     }
 
+    /** 执行已采纳回答召回；异常由检索编排层协调降级。 */
+    @SuppressWarnings("rawtypes")
+    public SearchResponse<Map> recallAcceptedAnswers(String query, int topK) throws IOException {
+        return client.search(queryFactory.acceptedAnswerSearch(query, topK), Map.class);
+    }
+
     /**
      * 组装 ES _source，字段名与 initializer 里 answer 索引的 mapping 一一对应
      * （新增字段同样要同步 mapping / 本方法 / AnswerSearchServiceImpl.fromSource）。

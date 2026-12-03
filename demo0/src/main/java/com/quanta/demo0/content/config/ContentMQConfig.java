@@ -61,6 +61,18 @@ public class ContentMQConfig {
     public static final String BOT_MENTION_DLX_EXCHANGE = "quantabot.comment.dlx.exchange";
     public static final String BOT_MENTION_DLX_ROUTING_KEY = "quantabot.comment.dlx";
 
+    // 新帖主动介入独立队列（与评论被动 @框框 物理隔离，防止冷场退让窗口阻塞评论链路）
+    public static final String BOT_POST_QUEUE = "quantabot.post.queue";
+    public static final String BOT_POST_ROUTING_KEY = "quantabot.post.published";
+
+    public static final String BOT_POST_RETRY_QUEUE = "quantabot.post.retry.queue";
+    public static final String BOT_POST_RETRY_EXCHANGE = "quantabot.post.retry.exchange";
+    public static final String BOT_POST_RETRY_ROUTING_KEY = "quantabot.post.retry";
+
+    public static final String BOT_POST_DLX_QUEUE = "quantabot.post.dlx.queue";
+    public static final String BOT_POST_DLX_EXCHANGE = "quantabot.post.dlx.exchange";
+    public static final String BOT_POST_DLX_ROUTING_KEY = "quantabot.post.dlx";
+
     // ========== QuantaBot 触发链路队列（C-1）==========
 
     /**
@@ -151,5 +163,60 @@ public class ContentMQConfig {
         return BindingBuilder.bind(botMentionDlxQueue())
                 .to(botMentionDlxExchange())
                 .with(BOT_MENTION_DLX_ROUTING_KEY);
+    }
+
+    // ========== QuantaBot 新帖主动介入链路队列与绑定 ==========
+
+    @Bean
+    public Queue botPostQueue() {
+        return QueueBuilder.durable(BOT_POST_QUEUE)
+                .withArgument("x-dead-letter-exchange", BOT_POST_DLX_EXCHANGE)
+                .withArgument("x-dead-letter-routing-key", BOT_POST_DLX_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Queue botPostRetryQueue() {
+        return QueueBuilder.durable(BOT_POST_RETRY_QUEUE)
+                .withArgument("x-message-ttl", 60000)
+                .withArgument("x-dead-letter-exchange", BOT_MENTION_EXCHANGE)
+                .withArgument("x-dead-letter-routing-key", BOT_POST_ROUTING_KEY)
+                .build();
+    }
+
+    @Bean
+    public Queue botPostDlxQueue() {
+        return QueueBuilder.durable(BOT_POST_DLX_QUEUE).build();
+    }
+
+    @Bean
+    public DirectExchange botPostRetryExchange() {
+        return new DirectExchange(BOT_POST_RETRY_EXCHANGE);
+    }
+
+    @Bean
+    public DirectExchange botPostDlxExchange() {
+        return new DirectExchange(BOT_POST_DLX_EXCHANGE);
+    }
+
+    @Bean
+    public Binding botPostBinding() {
+        return BindingBuilder.bind(botPostQueue())
+                .to(botMentionExchange())
+                .with(BOT_POST_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding botPostRetryBinding() {
+        return BindingBuilder.bind(botPostRetryQueue())
+                .to(botPostRetryExchange())
+                .with(BOT_POST_RETRY_ROUTING_KEY);
+    }
+
+    @Bean
+    public Binding botPostDlxBinding() {
+        return BindingBuilder.bind(botPostDlxQueue())
+                .to(botPostDlxExchange())
+                .with(BOT_POST_DLX_ROUTING_KEY);
     }
 }

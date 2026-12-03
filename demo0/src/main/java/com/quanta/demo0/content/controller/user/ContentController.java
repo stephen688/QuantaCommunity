@@ -3,6 +3,8 @@ package com.quanta.demo0.content.controller.user;
 import com.quanta.demo0.platform.security.annotation.RateLimit;
 import com.quanta.demo0.platform.security.constant.RoleConstants;
 import com.quanta.demo0.platform.common.result.Result;
+import com.quanta.demo0.platform.common.result.PageVO;
+import com.quanta.demo0.content.dto.ContentBrowseQueryDTO;
 import com.quanta.demo0.content.service.ContentQueryService;
 import com.quanta.demo0.content.service.ContentCommandService;
 import com.quanta.demo0.feed.service.FeedQueryService;
@@ -73,6 +75,12 @@ public class ContentController {
     private ReportGovernanceService reportGovernanceService;
     @Autowired
     private SubmissionService submissionService;
+
+    /** 读取指定分区或话题内的可见帖子。 */
+    @GetMapping("/browse")
+    public Result<PageVO<ContentVO>> browse(@ModelAttribute ContentBrowseQueryDTO query) {
+        return Result.success(contentQueryService.browse(query));
+    }
     /**
      * 发布内容
      *
@@ -92,7 +100,8 @@ public class ContentController {
     @RateLimit(
             scene = "content-publish",
             limit = 5,
-            windowSeconds = 60
+            windowSeconds = 60,
+            multiDimension = true
     )
     @PreAuthorize("hasRole('" + RoleConstants.VERIFIED_USER + "')")
     @PostMapping("/publish")

@@ -188,8 +188,15 @@ public class ContentIndexServiceImpl implements ContentIndexService {
      * 原文）、esSearchScore 回填相关性得分（RAG 融合排序用）。
      */
     @Override
-    @SuppressWarnings("rawtypes")
     public Page<ContentDocument> searchContent(String keyword, Integer contentType, Integer current, Integer pageSize) {
+        return searchContent(keyword, contentType, current, pageSize, null);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @SuppressWarnings("rawtypes")
+    public Page<ContentDocument> searchContent(String keyword, Integer contentType, Integer current,
+                                               Integer pageSize, String orderBy) {
         if (StringUtils.isBlank(keyword)) {
             throw new IllegalArgumentException("搜索关键词不能为空");
         }
@@ -206,7 +213,9 @@ public class ContentIndexServiceImpl implements ContentIndexService {
 
         try {
             int from = (actualCurrent - 1) * actualPageSize;
-            var response = contentDocumentMapper.search(keyword, contentType, from, actualPageSize);
+            var response = orderBy == null
+                    ? contentDocumentMapper.search(keyword, contentType, from, actualPageSize)
+                    : contentDocumentMapper.search(keyword, contentType, from, actualPageSize, orderBy);
             long total = response.hits().total() == null ? 0 : response.hits().total().value();
             List<ContentDocument> documents = new ArrayList<>();
             for (Hit<Map> hit : response.hits().hits()) {

@@ -14,6 +14,9 @@ public interface AnswerQueryService {
 
     List<AnswerVO> getAnswersByQuestionId(Long questionId);
 
+    /** 统计 Bot 在该问题下的全部历史回答，包含软删除。 */
+    long countBotAnswersByQuestionId(Long questionId, Long botUserId);
+
     AnswerVO getAnswerDetail(Long answerId);
 
     /**

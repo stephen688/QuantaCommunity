@@ -93,6 +93,11 @@ public class TokenAuthenticationServiceImpl
         // 4. 读取数据库-backed 安全快照；未知用户不会进入缓存。
         AuthenticationSnapshot snapshot =
                 authenticationSnapshotCache.get(userId, serviceToken);
+        // 解封已清理 Redis 标记时，其他实例的 L1 仍可能缓存旧封禁状态。
+        if (Boolean.FALSE.equals(banned) && snapshot != null && Integer.valueOf(1).equals(snapshot.accountStatus())) {
+            authenticationSnapshotCache.evict(userId);
+            snapshot = authenticationSnapshotCache.get(userId, serviceToken);
+        }
         if (snapshot == null) {
             throw authenticationFailed(
                     TokenAuthenticationFailureReason.USER_NOT_FOUND,

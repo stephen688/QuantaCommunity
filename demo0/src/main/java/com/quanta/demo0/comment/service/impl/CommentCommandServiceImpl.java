@@ -11,6 +11,7 @@ import com.quanta.demo0.comment.service.CommentCounterService;
 import com.quanta.demo0.answer.service.AnswerQueryService;
 import com.quanta.demo0.answer.vo.AnswerSnapshotVO;
 import com.quanta.demo0.content.service.ContentDetailCacheInvalidator;
+import com.quanta.demo0.content.exception.ContentFailedException;
 import com.quanta.demo0.content.service.ContentQueryService;
 import com.quanta.demo0.content.vo.ContentSnapshotVO;
 import com.quanta.demo0.comment.mapper.CommentMapper;
@@ -24,10 +25,14 @@ import com.quanta.demo0.feed.mq.producer.FeedEventProducer;
 import com.quanta.demo0.search.mq.producer.SearchEventProducer;
 import com.quanta.demo0.platform.redis.constant.RedisConstants;
 import com.quanta.demo0.platform.security.context.BaseContext;
+import com.quanta.demo0.platform.security.constant.RoleConstants;
 import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -112,17 +117,29 @@ public class CommentCommandServiceImpl implements CommentCommandService {
     @Transactional
     @Override
     public Long sendComment(CommentAddDTO commentAddDTO) {
-        //获取用户id
         Long userId = BaseContext.getCurrentId();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        boolean bot = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(authority -> ("ROLE_" + RoleConstants.BOT).equals(authority.getAuthority()));
+        Long botUserId = quantabotProperties == null ? null : quantabotProperties.getBotUserId();
+        if (bot && (botUserId == null || !Objects.equals(userId, botUserId))) {
+            throw new AccessDeniedException("Bot 账号身份不匹配");
+        }
 
-
-        //1.校验内容（是否不为空且未被删除，是否通过审核，是否超过500，是否有敏感词）
         Long contentId = commentAddDTO.getContentId();
-        ContentSnapshotVO content = contentQueryService.getContentSnapshot(contentId);
+        boolean botRoot = bot && commentAddDTO.getParentId() == null
+                && commentAddDTO.getAnswerId() == null && commentAddDTO.getReplyCommentId() == null;
+        // 仅主动一级评论锁主帖，被动点名回复沿用原写入路径。
+        ContentSnapshotVO content = botRoot
+                ? contentQueryService.lockContentSnapshot(contentId)
+                : contentQueryService.getContentSnapshot(contentId);
         // getContentSnapshot 是"事实快照"：直查 MySQL、不过滤审核态（见 ContentQueryService 契约），
         // 所以"存在"与"可见"必须在这里手动判定：null=不存在，auditStatus!=1=未过审。
         if (content == null || content.getAuditStatus() != 1) {
             throw new CommentFailedException("内容不存在或未通过审核");
+        }
+        if (botRoot && commentMapper.countBotRootCommentsByContentIdForUpdate(contentId, botUserId) > 0) {
+            throw new ContentFailedException("该帖子已由 AI 主动回复，禁止重复回复");
         }
         int length = commentAddDTO.getContent().length();
         // 字数上限按分区取值（生活区 500 / 专业区 1000，CommentZonePolicy 常量），规则收口在策略类里

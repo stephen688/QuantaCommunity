@@ -31,6 +31,15 @@ public class ReadPathCacheProperties {
                     "quanta.cache.read-path.content-detail.redis-ttl-jitter-seconds must be non-negative and less than redis TTL"
             );
         }
+        long shortestTtl = contentDetail.redisTtlSeconds - contentDetail.redisTtlJitterSeconds;
+        if (contentDetail.refreshAheadSeconds == null
+                || contentDetail.refreshAheadSeconds < 0
+                || contentDetail.refreshAheadSeconds >= shortestTtl) {
+            throw new IllegalStateException(
+                    "quanta.cache.read-path.content-detail.refresh-ahead-seconds must be non-negative and less than minimum Redis TTL"
+            );
+        }
+        requirePositive("content-detail.rebuild-wait-millis", contentDetail.rebuildWaitMillis);
     }
 
     private void validateLocalCache(String name, LocalCache cache) {
@@ -67,6 +76,8 @@ public class ReadPathCacheProperties {
         private Long l1TtlSeconds = 30L;
         private Long redisTtlSeconds = 300L;
         private Long redisTtlJitterSeconds = 60L;
+        private Long refreshAheadSeconds = 30L;
+        private Long rebuildWaitMillis = 200L;
         private Long negativeTtlSeconds = 60L;
         private Long tombstoneTtlSeconds = 360L;
     }

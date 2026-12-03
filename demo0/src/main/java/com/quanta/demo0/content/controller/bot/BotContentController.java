@@ -2,11 +2,18 @@ package com.quanta.demo0.content.controller.bot;
 
 import com.quanta.demo0.platform.security.annotation.RateLimit;
 import com.quanta.demo0.platform.security.constant.RoleConstants;
+import com.quanta.demo0.content.dto.BotKnowledgeResolveRequest;
+import com.quanta.demo0.content.vo.BotKnowledgeDocVO;
+import com.quanta.demo0.content.vo.BotKnowledgePageVO;
+import com.quanta.demo0.content.vo.BotPolicyChangePageVO;
 import com.quanta.demo0.content.vo.BotSyncPageVO;
+
+import java.util.List;
 import com.quanta.demo0.content.dto.BotPolicyDocDTO;
 import com.quanta.demo0.platform.common.result.Result;
 import com.quanta.demo0.content.service.BotContentSyncService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDateTime;
 
 /** bot 内容同步与政策文档接口（C-3）。 */
 /**
@@ -74,6 +83,35 @@ public class BotContentController {
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "50") Integer pageSize) {
         return Result.success(botContentSyncService.getSync(since, pageNum, pageSize));
+    }
+
+    @GetMapping("/content/knowledge")
+    @PreAuthorize("hasRole('BOT')")
+    @RateLimit(scene = "bot-read", limit = 120, windowSeconds = 60, failClosed = false)
+    public Result<BotKnowledgePageVO> knowledge(
+            @RequestParam String kind,
+            @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "200") int pageSize) {
+        return Result.success(botContentSyncService.getKnowledge(kind, afterId, pageSize));
+    }
+
+    @PostMapping("/content/knowledge/resolve")
+    @PreAuthorize("hasRole('BOT')")
+    @RateLimit(scene = "bot-read", limit = 120, windowSeconds = 60, failClosed = false)
+    public Result<List<BotKnowledgeDocVO>> resolve(@RequestBody BotKnowledgeResolveRequest request) {
+        return Result.success(botContentSyncService.resolveKnowledge(request.sources()));
+    }
+
+    /** 按更新时间和行 ID 向 Bot 分页交付政策快照及删除墓碑。 */
+    @GetMapping("/content/policies/changes")
+    @PreAuthorize("hasRole('BOT')")
+    @RateLimit(scene = "bot-read", limit = 120, windowSeconds = 60, failClosed = false)
+    public Result<BotPolicyChangePageVO> policyChanges(
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+            LocalDateTime afterUpdateTime,
+            @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "200") int limit) {
+        return Result.success(botContentSyncService.listPolicyChanges(afterUpdateTime, afterId, limit));
     }
 
     /**

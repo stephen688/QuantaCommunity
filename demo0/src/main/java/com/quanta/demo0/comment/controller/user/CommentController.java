@@ -67,7 +67,8 @@ public class CommentController {
             scene = "comment-send",
             limit = 10,
             windowSeconds = 60,
-            botLimit = 6
+            botLimit = 6,
+            multiDimension = true
     )
     @PreAuthorize("hasRole('" + RoleConstants.VERIFIED_USER + "') "
             + "or hasRole('" + RoleConstants.BOT + "')")

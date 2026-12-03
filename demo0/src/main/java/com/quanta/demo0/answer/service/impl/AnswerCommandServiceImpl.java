@@ -18,6 +18,8 @@ import com.quanta.demo0.notification.mq.message.NotificationEventMessage;
 import com.quanta.demo0.notification.mq.producer.NotificationEventProducer;
 import com.quanta.demo0.platform.common.enums.AuditStatus;
 import com.quanta.demo0.platform.security.context.BaseContext;
+import com.quanta.demo0.platform.security.constant.RoleConstants;
+import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import com.quanta.demo0.rag.vector.AnswerVectorSyncService;
 import com.quanta.demo0.answer.mq.producer.AnswerEventProducer;
 import com.quanta.demo0.search.mq.producer.SearchEventProducer;
@@ -27,6 +29,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -35,6 +40,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import static com.quanta.demo0.platform.redis.constant.RedisConstants.ANSWER_LIKED_KEY;
@@ -68,6 +74,8 @@ public class AnswerCommandServiceImpl implements AnswerCommandService {
     private AliyunModerationProperties moderationProperties;
     @Autowired
     private AnswerAuditService answerAuditService;
+    @Autowired
+    private QuantabotProperties quantabotProperties;
 
     @Override
     @Transactional
@@ -81,12 +89,25 @@ public class AnswerCommandServiceImpl implements AnswerCommandService {
         if (StringUtils.isBlank(answerDTO.getContent())) {
             throw new ContentFailedException("回答内容不能为空");
         }
+        Long userId = BaseContext.getCurrentId();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        boolean bot = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(authority -> ("ROLE_" + RoleConstants.BOT).equals(authority.getAuthority()));
+        Long botUserId = quantabotProperties == null ? null : quantabotProperties.getBotUserId();
+        if (bot && (botUserId == null || !Objects.equals(userId, botUserId))) {
+            throw new AccessDeniedException("Bot 账号身份不匹配");
+        }
+
         String firstHit = sensitiveWordChecker.findFirstHit(answerDTO.getContent());
         if (firstHit != null) {
             throw new ContentFailedException("回答内容包含敏感词：" + firstHit);
         }
 
-        ContentSnapshotVO content = contentQueryService.getContentSnapshot(answerDTO.getQuestionId());
+        Long questionId = answerDTO.getQuestionId();
+        // Bot 主动回答在主帖行锁下检查永久历史，直到凭证和业务写一起提交。
+        ContentSnapshotVO content = bot
+                ? contentQueryService.lockContentSnapshot(questionId)
+                : contentQueryService.getContentSnapshot(questionId);
         if (content == null) {
             throw new ContentFailedException("问题不存在");
         }
@@ -97,7 +118,10 @@ public class AnswerCommandServiceImpl implements AnswerCommandService {
             throw new ContentFailedException("问题未通过审核");
         }
 
-        Long userId = BaseContext.getCurrentId();
+        if (bot && questionMapper.countBotAnswersByQuestionIdForUpdate(questionId, botUserId) > 0) {
+            throw new ContentFailedException("该帖子已由 AI 主动回复，禁止重复回复");
+        }
+
         QuestionAnswer answer = QuestionAnswer.builder()
                 .questionId(answerDTO.getQuestionId())
                 .userId(userId)
@@ -154,6 +178,13 @@ public class AnswerCommandServiceImpl implements AnswerCommandService {
         Long currentUserId = BaseContext.getCurrentId();
         if (!question.getPublishUserId().equals(currentUserId)) {
             throw new ContentFailedException("只有问题发布者可采纳回答");
+        }
+        // 禁采纳检查覆盖历史上已采纳的 Bot 回答，并保护原真人最佳回答。
+        if (quantabotProperties == null || quantabotProperties.getBotUserId() == null) {
+            throw new IllegalStateException("QuantaBot 配置缺失，拒绝执行采纳");
+        }
+        if (Objects.equals(answer.getUserId(), quantabotProperties.getBotUserId())) {
+            throw new ContentFailedException("AI 回答不可被采纳为最佳回答");
         }
         QuestionAnswer existingAccepted = questionMapper.selectAnswerByQuestionId(question.getContentId());
         if (existingAccepted != null && existingAccepted.getAnswerId().equals(answerId)) {

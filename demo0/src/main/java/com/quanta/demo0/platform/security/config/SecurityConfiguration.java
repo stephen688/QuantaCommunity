@@ -214,6 +214,8 @@ public class SecurityConfiguration {
                                         "/error"
                                 ).permitAll();
                                 // 仅公开 POST 密码登录；其他管理路径继续强制鉴权。
+                                authorize.requestMatchers(HttpMethod.POST, "/user/web-login/challenges",
+                                        "/user/web-login/challenges/*/exchange").permitAll();
                                 authorize.requestMatchers(HttpMethod.POST, "/admin/auth/login").permitAll();
                                 authorize.requestMatchers(HttpMethod.POST, "/admin/auth/logout").authenticated();
 
@@ -252,6 +254,7 @@ public class SecurityConfiguration {
                                  */
                                 authorize.requestMatchers(
                                         "/content/recommend",
+                                        "/content/browse",
                                         "/content/recommend/exposures",
                                         "/search/content",
                                         "/search/trending"

@@ -10,6 +10,7 @@ import com.quanta.demo0.interaction.dto.ContentReportQueryDTO;
 import com.quanta.demo0.platform.common.result.PageResult;
 import com.quanta.demo0.platform.common.result.Result;
 import com.quanta.demo0.content.service.AdminContentService;
+import com.quanta.demo0.content.vo.AdminContentDetailVO;
 import com.quanta.demo0.interaction.service.ReportGovernanceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -86,6 +87,21 @@ public class AdminContentController {
         log.info("管理端分页查询内容，查询条件：{}", query);
         PageResult pageResult = adminContentService.pageQuery(query);
         return Result.success(pageResult);
+    }
+
+    /**
+     * 按 ID 读取帖子事实详情，供举报处理查看原文。
+     *
+     * <p>该接口允许返回待审、驳回和软删除记录；不存在时 data 为 null，
+     * 不调用用户端详情查询，也不记录浏览历史。</p>
+     *
+     * @param contentId 帖子 ID
+     * @return 管理端帖子详情或 null
+     */
+    @PreAuthorize("hasAuthority('" + PermissionConstants.CONTENT_READ_ADMIN + "')")
+    @GetMapping("/detail/{contentId}")
+    public Result<AdminContentDetailVO> detail(@PathVariable Long contentId) {
+        return Result.success(adminContentService.getAdminDetail(contentId));
     }
 
 

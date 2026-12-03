@@ -18,10 +18,8 @@ public interface SessionService {
      */
     String login(UserAccountVO user);
 
-    /**
-     * 删除当前会话及其封禁标记。
-     */
-    void logout();
+    /** 撤销当前用户请求携带的会话，保留普通退出接口的容错行为。 */
+    void logout(Long userId, String token);
 
     /** 仅撤销与请求令牌一致的会话；保留并发新会话与封禁标记，Redis 故障向调用方传播。 */
     void revokeSession(Long userId, String token);

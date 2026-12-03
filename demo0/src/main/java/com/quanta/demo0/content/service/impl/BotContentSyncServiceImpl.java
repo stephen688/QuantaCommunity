@@ -1,6 +1,12 @@
 package com.quanta.demo0.content.service.impl;
 
+import com.quanta.demo0.content.dto.BotKnowledgeResolveRequest.SourceKey;
+import com.quanta.demo0.content.vo.BotKnowledgeDocVO;
+import com.quanta.demo0.content.vo.BotKnowledgePageVO;
+import com.quanta.demo0.content.vo.BotPolicyChangePageVO;
+import com.quanta.demo0.content.vo.BotPolicyChangeVO;
 import com.quanta.demo0.content.vo.BotSyncDocVO;
+import com.quanta.demo0.platform.security.properties.QuantabotProperties;
 import com.quanta.demo0.content.vo.BotSyncPageVO;
 import com.quanta.demo0.content.dto.BotPolicyDocDTO;
 import com.quanta.demo0.content.entity.BotPolicyDoc;
@@ -11,11 +17,20 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /** 三源内容同步实现，使用 update_time 大于等于水位线保证宁重不漏。 */
 
@@ -46,7 +61,179 @@ public class BotContentSyncServiceImpl implements BotContentSyncService {
     private static final DateTimeFormatter DATE_ONLY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final int MAX_PAGE_SIZE = 200;
 
+    private static final int MAX_RESOLVE_SOURCES = 50;
+    private static final Pattern ANSWER_KEY = Pattern.compile("answer:[1-9][0-9]{0,18}");
+    private static final Pattern POLICY_METADATA = Pattern.compile(
+            "(?m)^\\h*(原文链接|生效日期|有效期至|适用范围|主题|别名)[：:]\\h*([^\\r\\n]*)");
+    private static final Pattern POLICY_LABEL_SEPARATOR = Pattern.compile("[,，、;；]");
+
     private final BotContentSyncMapper botContentSyncMapper;
+    private final QuantabotProperties quantabotProperties;
+
+    @Override
+    public BotKnowledgePageVO getKnowledge(String kind, long afterId, int pageSize) {
+        if (afterId < 0) {
+            throw new ContentFailedException("afterId 必须为非负数");
+        }
+        int size = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+        List<BotKnowledgeDocVO> rows = switch (kind) {
+            case "ANSWER" -> botContentSyncMapper.selectKnowledgeAnswers(
+                    quantabotProperties.getBotUserId(), afterId, size + 1, null);
+            case "POLICY" -> botContentSyncMapper.selectKnowledgePolicies(afterId, size + 1, null);
+            default -> throw new ContentFailedException("kind 只支持 ANSWER 或 POLICY");
+        };
+        List<BotKnowledgeDocVO> items = rows.stream().limit(size).map(this::withVersion).toList();
+        long nextAfterId = items.isEmpty() ? afterId : items.get(items.size() - 1).getSourceId();
+        return new BotKnowledgePageVO(items, nextAfterId, rows.size() > size);
+    }
+
+    @Override
+    public List<BotKnowledgeDocVO> resolveKnowledge(List<SourceKey> sources) {
+        if (sources == null || sources.size() > MAX_RESOLVE_SOURCES) {
+            throw new ContentFailedException("sources 必须为数组且最多包含 50 个文档键");
+        }
+        Set<Long> answerIds = new LinkedHashSet<>();
+        Set<String> policyIds = new LinkedHashSet<>();
+        for (SourceKey source : sources) {
+            if (source == null || source.docId() == null || source.docId().isBlank()
+                    || source.docId().length() > 64) {
+                throw new ContentFailedException("文档键非法");
+            }
+            if ("POLICY".equals(source.docKind())) {
+                policyIds.add(source.docId());
+            } else if ("ANSWER".equals(source.docKind()) && ANSWER_KEY.matcher(source.docId()).matches()) {
+                try {
+                    answerIds.add(Long.valueOf(source.docId().substring("answer:".length())));
+                } catch (NumberFormatException exc) {
+                    throw new ContentFailedException("回答文档键超出 ID 范围");
+                }
+            } else {
+                throw new ContentFailedException("文档键只支持 POLICY 或 ANSWER");
+            }
+        }
+        List<BotKnowledgeDocVO> rows = new ArrayList<>();
+        if (!answerIds.isEmpty()) {
+            rows.addAll(botContentSyncMapper.selectKnowledgeAnswers(
+                    quantabotProperties.getBotUserId(), 0, 0, List.copyOf(answerIds)));
+        }
+        if (!policyIds.isEmpty()) {
+            rows.addAll(botContentSyncMapper.selectKnowledgePolicies(0, 0, List.copyOf(policyIds)));
+        }
+        return rows.stream().map(this::withVersion).toList();
+    }
+
+    /** 用额外一行判断是否有下一页，游标推进到已交付的最后一条。 */
+    @Override
+    public BotPolicyChangePageVO listPolicyChanges(LocalDateTime afterUpdateTime, long afterId, int limit) {
+        if (afterId < 0) {
+            throw new ContentFailedException("afterId 必须为非负数");
+        }
+        int size = Math.min(Math.max(limit, 1), MAX_PAGE_SIZE);
+        List<BotPolicyDoc> rows = botContentSyncMapper.selectPolicyChanges(afterUpdateTime, afterId, size + 1);
+        List<BotPolicyChangeVO> items = rows.stream().limit(size).map(this::toPolicyChange).toList();
+        if (items.isEmpty()) {
+            return new BotPolicyChangePageVO(items, false,
+                    afterUpdateTime == null ? null : afterUpdateTime.format(DATE_TIME), afterId);
+        }
+        BotPolicyChangeVO last = items.get(items.size() - 1);
+        return new BotPolicyChangePageVO(items, rows.size() > size, last.updateTime(), last.sourceId());
+    }
+
+    /** 外层行键用于处理墓碑，内层快照保留可回源的政策业务键和版本。 */
+    private BotPolicyChangeVO toPolicyChange(BotPolicyDoc row) {
+        String updateTime = row.getUpdateTime().format(DATE_TIME);
+        boolean deleted = !Integer.valueOf(0).equals(row.getIsDeleted());
+        BotKnowledgeDocVO doc = null;
+        if (!deleted) {
+            doc = new BotKnowledgeDocVO();
+            doc.setSourceId(row.getId());
+            doc.setDocId(row.getDocId());
+            doc.setDocKind("POLICY");
+            doc.setTitle(row.getTitle());
+            doc.setContent(row.getContent());
+            doc.setCreateTime(row.getCreateTime().format(DATE_TIME));
+            doc.setUpdateTime(updateTime);
+            withVersion(doc);
+        }
+        return new BotPolicyChangeVO(row.getId(), row.getDocId(), deleted, updateTime, doc);
+    }
+
+    /** 将政策元数据补进快照，SHA-256 输入沿用库存和回源契约。 */
+    private BotKnowledgeDocVO withVersion(BotKnowledgeDocVO doc) {
+        doc.setTopics(List.of());
+        doc.setAliases(List.of());
+        if ("POLICY".equals(doc.getDocKind())) {
+            applyPolicyMetadata(doc);
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (Object field : new Object[]{doc.getDocKind(), doc.getDocId(), doc.getContentId(),
+                    doc.getAnswerId(), doc.getTitle(), doc.getQuestionContent(), doc.getContent(),
+                    doc.getCreateTime(), doc.getUpdateTime()}) {
+                String value = String.valueOf(field);
+                digest.update((value.length() + ":" + value).getBytes(StandardCharsets.UTF_8));
+            }
+            doc.setSourceVersion(HexFormat.of().formatHex(digest.digest()));
+            return doc;
+        } catch (NoSuchAlgorithmException exc) {
+            throw new IllegalStateException("SHA-256 unavailable", exc);
+        }
+    }
+
+    /** 空日期代表未指定，任何显式非法日期都使整份政策不可引用。 */
+    private void applyPolicyMetadata(BotKnowledgeDocVO doc) {
+        Set<String> topics = new LinkedHashSet<>();
+        Set<String> aliases = new LinkedHashSet<>();
+        var metadata = POLICY_METADATA.matcher(doc.getContent());
+        while (metadata.find()) {
+            String value = metadata.group(2).strip();
+            switch (metadata.group(1)) {
+                case "原文链接" -> doc.setSourceUrl(httpUrl(value));
+                case "生效日期", "有效期至" -> {
+                    LocalDate date = explicitDate(value);
+                    if (!value.isEmpty() && date == null) {
+                        doc.setValidityInvalid(true);
+                    }
+                    if ("生效日期".equals(metadata.group(1))) {
+                        doc.setValidFrom(date);
+                    } else {
+                        doc.setValidUntil(date);
+                    }
+                }
+                case "适用范围" -> doc.setScope(value);
+                case "主题", "别名" -> {
+                    Set<String> labels = "主题".equals(metadata.group(1)) ? topics : aliases;
+                    POLICY_LABEL_SEPARATOR.splitAsStream(value).map(String::strip)
+                            .filter(label -> !label.isEmpty()).forEach(labels::add);
+                }
+                default -> throw new IllegalStateException("未知资料元数据");
+            }
+        }
+        doc.setTopics(List.copyOf(topics));
+        doc.setAliases(List.copyOf(aliases));
+    }
+
+    private LocalDate explicitDate(String value) {
+        if (value.isEmpty()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException exc) {
+            return null;
+        }
+    }
+
+    private String httpUrl(String value) {
+        try {
+            URI uri = URI.create(value);
+            return uri.getHost() != null && uri.getUserInfo() == null
+                    && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                    ? value : null;
+        } catch (IllegalArgumentException exc) {
+            return null;
+        }
+    }
 
     /**
      * 增量同步入口：归一化入参 → count 算总数 → 按页捞三源文档流。

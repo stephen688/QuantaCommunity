@@ -2,6 +2,7 @@ package com.quanta.demo0.content.service;
 
 import com.quanta.demo0.content.dto.ContentAdminQueryDTO;
 import com.quanta.demo0.content.dto.ContentAuditDTO;
+import com.quanta.demo0.content.vo.AdminContentDetailVO;
 import com.quanta.demo0.platform.common.result.PageResult;
 
 /**
@@ -17,6 +18,12 @@ import com.quanta.demo0.platform.common.result.PageResult;
  * （状态差分器的设计讲解见 AdminContentServiceImpl 类注释）。
  */
 public interface AdminContentService {
+
+    /**
+     * 按 ID 读取管理端帖子事实详情，允许返回待审、驳回和软删除记录；不存在返回 null。
+     * 该读取不记录浏览历史，也不触发 Feed、Outbox、搜索或缓存副作用。
+     */
+    AdminContentDetailVO getAdminDetail(Long contentId);
 
     /** 管理端内容分页巡查：PageHelper 分页，返回 Content 实体（含全部审核状态，不受可见性过滤）。 */
     PageResult pageQuery(ContentAdminQueryDTO query);

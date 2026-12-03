@@ -10,10 +10,12 @@ import com.quanta.demo0.platform.common.enums.AuditStatus;
 import com.quanta.demo0.platform.common.result.Result;
 import com.quanta.demo0.platform.common.result.PageVO;
 import com.quanta.demo0.platform.security.model.AuthenticatedUser;
+import com.quanta.demo0.platform.security.properties.JwtProperties;
 import com.quanta.demo0.platform.security.service.SessionService;
 import com.quanta.demo0.content.service.ContentQueryService;
 import com.quanta.demo0.interaction.service.BrowseHistoryService;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -44,6 +46,8 @@ public class UserController {
     private UserProfileService userProfileService;
     @Autowired
     private SessionService sessionService;
+    @Autowired
+    private JwtProperties jwtProperties;
 
     @Autowired
     private ContentQueryService contentQueryService;
@@ -213,9 +217,12 @@ public class UserController {
      * 退出登录
      */
     @PostMapping("/logout")
-    public Result<Void> logout() {
-        log.info("退出登录，userId={}", BaseContext.getCurrentId());
-        sessionService.logout();
+    public Result<Void> logout(HttpServletRequest request) {
+        Long userId = BaseContext.getCurrentId();
+        String token = request.getHeader(jwtProperties.getUserTokenName());
+        if (token != null && token.startsWith("Bearer ")) token = token.substring("Bearer ".length()).trim();
+        log.info("退出登录，userId={}", userId);
+        sessionService.logout(userId, token);
         return Result.success();
     }
 

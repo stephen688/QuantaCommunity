@@ -1,5 +1,9 @@
 package com.quanta.demo0.reliability;
 
+import com.quanta.demo0.platform.mq.outbox.OutboxDispatcher;
+import com.quanta.demo0.user.mq.config.UserAccessSyncMQConfig;
+import com.quanta.demo0.user.vo.UserAccessSyncVO;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quanta.demo0.platform.security.constant.JwtClaimsConstant;
@@ -26,6 +30,7 @@ import com.quanta.demo0.platform.security.utils.JwtUtil;
 import com.quanta.demo0.platform.common.enums.AuditStatus;
 import com.quanta.demo0.platform.redis.properties.ReadPathCacheProperties;
 import com.quanta.demo0.content.vo.ContentDetailCacheEntry;
+import com.quanta.demo0.content.enums.ContentDetailState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,6 +66,7 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.net.URI;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -77,7 +83,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>The application, HTTP security filters, production controllers/services,
  * MyBatis mappers, MySQL, Redis and STOMP endpoint all run against disposable
- * containers. Only unrelated AI/ES/recommendation startup work is disabled.
+ * containers. External moderation, vector sync and unrelated startup work
+ * are isolated from this test.
  * This class never points at the developer's existing 9191/3306/6379
  * processes.</p>
  */
@@ -90,8 +97,12 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "spring.data.redis.timeout=750ms",
                 "spring.data.redis.connect-timeout=750ms",
                 "quanta.recommend.warmup-on-startup=false",
+                "quanta.moderation.targets.content.enabled=false",
+                "quanta.moderation.targets.content.disabled-policy=APPROVED",
                 "rag.enabled=false",
                 "rag.ai-enabled=false",
+                "quanta.security.dev-login-enabled=true",
+                "quanta.wechat.web-login-enabled=true",
                 "spring.sql.init.mode=never",
                 "quanta.jwt.user-secret-key=read-path-cache-runtime-test-secret-0123456789",
                 "quanta.jwt.user-ttl=3600000",
@@ -105,6 +116,77 @@ import static org.assertj.core.api.Assertions.assertThat;
 )
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReadPathCacheRuntimeIntegrationTests {
+
+    @MockitoBean
+    private com.quanta.demo0.user.utils.WeChatMiniProgramCodeClient webLoginCodeClient;
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void webLoginExchangesOnceAndReplacesPhoneSession() {
+        org.mockito.Mockito.when(webLoginCodeClient.generate(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn("data:image/png;base64,dGVzdC1pbWFnZQ==");
+        String base = "/user/web-login/challenges";
+        var creation = json(exchange(HttpMethod.POST, base, null, Map.of()));
+        assertThat(creation).containsEntry("code", 200);
+        Map<String, Object> created = (Map<String, Object>) creation.get("data");
+        String path = base + "/" + created.get("id");
+        var proof = Map.of("browserProof", created.get("browserProof"));
+        assertThat(json(exchange(HttpMethod.POST, path + "/exchange", null, null))).containsEntry("code", 400);
+        assertThat(json(exchange(HttpMethod.POST, path + "/exchange", null, "null"))).containsEntry("code", 400);
+        var before = (Map<String, Object>) json(exchange(HttpMethod.POST, path + "/exchange", null, proof)).get("data");
+        assertThat(before).containsEntry("status", "PENDING");
+        assertThat(exchange(HttpMethod.POST, path + "/confirm", null, Map.of()).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        String phone = login("test");
+        assertThat(json(exchange(HttpMethod.POST, path + "/confirm", phone, Map.of())).get("data")).isEqualTo("CONFIRMED");
+        var denied = (Map<String, Object>) json(exchange(HttpMethod.POST, path + "/exchange", null,
+                Map.of("browserProof", "not-the-browser-proof"))).get("data");
+        assertThat(denied).containsEntry("status", "EXPIRED");
+        var received = (Map<String, Object>) json(exchange(HttpMethod.POST, path + "/exchange", null, proof)).get("data");
+        assertThat(received).containsEntry("status", "SUCCEEDED");
+        var account = (Map<String, Object>) received.get("user");
+        String webToken = (String) account.get("token");
+        assertThat(get("/user/info", webToken).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(get("/user/info", phone).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        var replay = (Map<String, Object>) json(exchange(HttpMethod.POST, path + "/exchange", null, proof)).get("data");
+        assertThat(replay).containsEntry("status", "EXPIRED");
+        assertThat(replay.get("user")).isNull();
+    }
+
+    @Test
+    void topicBrowseFiltersVisibilityAndAnswerStateBeforePaging() throws Exception {
+        var tag = "[\"career_internship\"]";
+        for (int i = 0; i < 6; i++) {
+            jdbcTemplate.update("""
+                    INSERT INTO tb_content
+                      (content_id, content_type, title, content, publish_user_id, tags, audit_status,
+                       liked, comment_count, collect_count, create_time, update_time, is_deleted)
+                    VALUES (?, 2, '话题验收', '话题验收正文', ?, CAST(? AS JSON), ?, 0, 0, 0, NOW(), NOW(), ?)
+                    """, 93000L + i, AUTHOR_ID, i == 5 ? "[\"software_technology\"]" : tag,
+                    i == 3 ? 0 : 1, i == 4 ? 1 : 0);
+        }
+        jdbcTemplate.update("""
+                INSERT INTO tb_question_answer (question_id, user_id, content, is_accepted, audit_status, is_deleted)
+                VALUES (93001, ?, 'Bot 补充', 0, 1, 0), (93002, ?, '已采纳校友回答', 1, 1, 0)
+                """, BOT_ID, VIEWER_ID);
+        String base = "/content/browse?topicId=career_internship&contentType=2&size=2";
+        var first = restTemplate.getForEntity(base, String.class);
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var pageOne = mapper.readTree(first.getBody()).path("data");
+        var pageTwo = mapper.readTree(restTemplate.getForObject(base + "&current=2", String.class)).path("data");
+        assertThat(pageOne.path("hasMore").asBoolean()).isTrue();
+        assertThat(pageOne.path("list").get(0).path("contentId").asLong()).isEqualTo(93002);
+        assertThat(pageOne.path("list").get(1).path("contentId").asLong()).isEqualTo(93001);
+        assertThat(pageTwo.path("list").get(0).path("contentId").asLong()).isEqualTo(93000);
+        var unanswered = mapper.readTree(restTemplate.getForObject(base + "&answerStatus=UNANSWERED", String.class))
+                .path("data").path("list");
+        assertThat(unanswered.size()).isEqualTo(2);
+        assertThat(unanswered.get(0).path("contentId").asLong()).isEqualTo(93001);
+        var accepted = mapper.readTree(restTemplate.getForObject(base + "&answerStatus=ACCEPTED", String.class))
+                .path("data").path("list");
+        assertThat(accepted.size()).isEqualTo(1);
+        assertThat(accepted.get(0).path("contentId").asLong()).isEqualTo(93002);
+    }
 
     private static final String TEST_SECRET =
             "read-path-cache-runtime-test-secret-0123456789";
@@ -183,6 +265,12 @@ class ReadPathCacheRuntimeIntegrationTests {
     private AdminUserService adminUserService;
 
     @Autowired
+    private OutboxDispatcher outboxDispatcher;
+
+    @Autowired
+    private RabbitListenerEndpointRegistry rabbitListeners;
+
+    @Autowired
     private IdentityExamService identityExamService;
 
     @Autowired
@@ -216,6 +304,9 @@ class ReadPathCacheRuntimeIntegrationTests {
 
     @MockitoBean
     private com.quanta.demo0.rag.vector.VectorStoreInitializer vectorStoreInitializer;
+
+    @MockitoBean
+    private com.quanta.demo0.rag.vector.ContentVectorSyncService contentVectorSyncService;
 
     @BeforeEach
     void resetIsolatedData() {
@@ -448,6 +539,77 @@ class ReadPathCacheRuntimeIntegrationTests {
         assertThat(data(secondViewer).get("isLiked")).isEqualTo(true);
         assertThat(data(secondViewer).get("isCollected")).isEqualTo(true);
         assertThat(countBrowseHistory(SECOND_VIEWER_ID)).isEqualTo(1);
+    }
+
+    @Test
+    void publishedPostBecomesInvisibleAfterHttpDeleteAndRemoteL1Expiry() throws Exception {
+        String token = login("test2");
+        String title = "详情缓存删帖验收";
+        ResponseEntity<String> published = exchange(HttpMethod.POST, "/content/publish", token,
+                Map.of("contentType", 1, "title", title, "content", "本轮隔离环境新建的帖子"));
+        assertThat(published.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json(published).get("code")).isEqualTo(200);
+        long contentId = Long.parseLong(data(published).get("contentId").toString());
+        assertThat(jdbcTemplate.queryForObject("SELECT audit_status FROM tb_content WHERE content_id = ?",
+                Integer.class, contentId)).isEqualTo(AuditStatus.APPROVED.getCode());
+        String key = RedisConstants.CONTENT_DETAIL_KEY + contentId;
+        String path = "/content/detail/" + contentId;
+
+        // 使用生产 loader 直接测量构建公共快照的耗时，不包含命中缓存或访问者态的耗时。
+        long[] rebuildMicros = new long[20];
+        for (int index = 0; index < rebuildMicros.length; index++) {
+            long start = System.nanoTime();
+            ContentDetailCacheEntry rebuilt = contentDetailDataLoader.load(contentId);
+            rebuildMicros[index] = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start);
+            assertThat(rebuilt.state()).isEqualTo(ContentDetailState.FOUND);
+            assertThat(rebuilt.snapshot().title()).isEqualTo(title);
+        }
+        Arrays.sort(rebuildMicros);
+        long rebuildP95 = rebuildMicros[(int) Math.ceil(rebuildMicros.length * 0.95) - 1];
+
+        long start = System.nanoTime();
+        ResponseEntity<String> detail = get(path, token);
+        long detailMicros = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start);
+        assertThat(detail.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(data(detail).get("title")).isEqualTo(title);
+        assertThat(redisTemplate.opsForValue().get(key)).contains("\"state\":\"FOUND\"");
+        ReadPathCacheProperties remoteSettings = new ReadPathCacheProperties();
+        remoteSettings.getContentDetail().setL1TtlSeconds(1L);
+        ContentDetailCacheService remote = new ContentDetailCacheServiceImpl(redisTemplate, objectMapper, remoteSettings);
+        assertThat(remote.getOrLoad(contentId, () -> {
+            throw new AssertionError("remote instance must start from the warm Redis value");
+        }).snapshot().title()).isEqualTo(title);
+
+        ResponseEntity<String> deleted = exchange(HttpMethod.DELETE, "/content/delete/" + contentId, token, null);
+        assertThat(deleted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(json(deleted).get("code")).isEqualTo(200);
+        assertThat(jdbcTemplate.queryForObject("SELECT is_deleted FROM tb_content WHERE content_id = ?",
+                Integer.class, contentId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForList("""
+                        SELECT event_type FROM tb_outbox_event
+                        WHERE aggregate_type = 'CONTENT' AND aggregate_id = ?
+                          AND (event_type = 'FEED_DELETE_REQUESTED' OR (event_type = 'SEARCH_RECONCILE_REQUESTED'
+                            AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.triggerType')) = 'DELETE'))
+                        """, String.class, contentId))
+                .containsExactlyInAnyOrder("FEED_DELETE_REQUESTED", "SEARCH_RECONCILE_REQUESTED");
+        assertThat(redisTemplate.opsForValue().get(key)).startsWith("__INVALIDATED__:");
+
+        ResponseEntity<String> afterDelete = get(path, token);
+        assertThat(afterDelete.getStatusCode()).isEqualTo(HttpStatus.OK);
+        // 用户侧 Mapper 过滤已软删行，详情按查无此帖回填负缓存。
+        assertThat(json(afterDelete)).containsEntry("code", 400).containsEntry("msg", "内容不存在");
+        assertThat(redisTemplate.opsForValue().get(key)).contains("\"state\":\"NOT_FOUND\"");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        ContentDetailState remoteState;
+        do {
+            TimeUnit.MILLISECONDS.sleep(20);
+            remoteState = remote.getOrLoad(contentId, () -> {
+                throw new AssertionError("the remote instance should see the shared NOT_FOUND negative entry");
+            }).state();
+        } while (remoteState == ContentDetailState.FOUND && System.nanoTime() < deadline);
+        assertThat(remoteState).isEqualTo(ContentDetailState.NOT_FOUND);
+        System.out.printf("detail-cache runtime samples=%d rebuildP95us=%d rebuildMaxUs=%d coldHttpUs=%d%n",
+                rebuildMicros.length, rebuildP95, rebuildMicros[rebuildMicros.length - 1], detailMicros);
     }
 
     @Test
@@ -749,7 +911,7 @@ class ReadPathCacheRuntimeIntegrationTests {
     }
 
     @Test
-    void productionGovernanceServicesCommitAndRollbackRealUserReadCaches() {
+    void productionGovernanceServicesCommitAndRollbackRealUserReadCaches() throws InterruptedException {
         installAdminActor();
 
         AuthenticationSnapshot initialAuthor =
@@ -870,6 +1032,7 @@ class ReadPathCacheRuntimeIntegrationTests {
                 "SELECT account_status FROM tb_user WHERE id = ?",
                 Integer.class,
                 VIEWER_ID)).isEqualTo(1);
+        awaitAccessSync();
         assertThat(redisTemplate.opsForValue().get(
                 RedisConstants.USER_BANNED_KEY + VIEWER_ID)).isEqualTo("1");
         assertThat(redisTemplate.opsForValue().get(
@@ -882,6 +1045,7 @@ class ReadPathCacheRuntimeIntegrationTests {
                 "SELECT account_status FROM tb_user WHERE id = ?",
                 Integer.class,
                 VIEWER_ID)).isZero();
+        awaitAccessSync();
         assertThat(redisTemplate.hasKey(
                 RedisConstants.USER_BANNED_KEY + VIEWER_ID)).isFalse();
         assertThat(authenticationSnapshotCache.get(VIEWER_ID, false).accountStatus())
@@ -891,6 +1055,17 @@ class ReadPathCacheRuntimeIntegrationTests {
         String restoredViewerToken = normalToken(VIEWER_ID);
         assertThat(get("/user/info", restoredViewerToken).getStatusCode())
                 .isEqualTo(HttpStatus.OK);
+    }
+
+    private void awaitAccessSync() throws InterruptedException {
+        rabbitListeners.getListenerContainer(UserAccessSyncMQConfig.LISTENER).start();
+        outboxDispatcher.dispatch();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (adminUserService.getAccessSync(VIEWER_ID).status() == UserAccessSyncVO.Status.SYNCING
+                && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertThat(adminUserService.getAccessSync(VIEWER_ID).status()).isEqualTo(UserAccessSyncVO.Status.APPLIED);
     }
 
     private String login(String code) {
